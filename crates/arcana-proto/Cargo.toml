@@ -20,7 +20,7 @@ tracing.workspace = true
 tonic-prost-build.workspace = true
 
 [dev-dependencies]
-rcgen = "0.13"
+rcgen = "0.14"
 tempfile = "3.14"
 
 [lints]

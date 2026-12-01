@@ -198,7 +198,7 @@ mod tests {
     /// Self-signed cert + key generated at test time (no key material committed).
     fn test_cert_and_key() -> (String, String) {
         let ck = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
-        (ck.cert.pem(), ck.key_pair.serialize_pem())
+        (ck.cert.pem(), ck.signing_key.serialize_pem())
     }
 
     fn create_temp_file(content: &str) -> NamedTempFile {
