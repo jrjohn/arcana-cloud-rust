@@ -195,28 +195,11 @@ mod tests {
     use std::io::Write;
     use tempfile::NamedTempFile;
 
-    // Test certificate and key (self-signed, for testing only)
-    const TEST_CERT: &str = r#"-----BEGIN CERTIFICATE-----
-MIIBkTCB+wIJAKHBfpegFjJgMA0GCSqGSIb3DQEBCwUAMBExDzANBgNVBAMMBnVu
-dXNlZDAeFw0yMzAxMDEwMDAwMDBaFw0yNDAxMDEwMDAwMDBaMBExDzANBgNVBAMM
-BnVudXNlZDBcMA0GCSqGSIb3DQEBAQUAA0sAMEgCQQC7o96FCFxHQ1rMGK7HrbkL
-FJbNhVDGMnXUXaDthEF78+hg+bFnYH/s8HgFxFm/sDnBKiPP0y8O8E9bBOYzWY5d
-AgMBAAGjUzBRMB0GA1UdDgQWBBRrT/K4C/NvJJEQs7W5VJvM1PZqpzAfBgNVHSME
-GDAWgBRrT/K4C/NvJJEQs7W5VJvM1PZqpzAPBgNVHRMBAf8EBTADAQH/MA0GCSqG
-SIb3DQEBCwUAA0EAV8/K1dKcMNwKEgH9tJnzGKSmjDCFPxJFdwFhpfTq3mGf0tMY
-HKbT0LKsLK3KM8j5PDPj0g9Y5EqbZMXF0N5bPQ==
------END CERTIFICATE-----"#;
-
-    const TEST_KEY: &str = r#"-----BEGIN PRIVATE KEY-----
-MIIBVQIBADANBgkqhkiG9w0BAQEFAASCAT8wggE7AgEAAkEAu6PehQhcR0NazBiu
-x625CxSWzYVQxjJ11F2g7YRBe/PoYPmxZ2B/7PB4BcRZv7A5wSojz9MvDvBPWwTm
-M1mOXQIDAQABAkB9E5P1F0DwRYTKL5UD/YB1JKxmfZZEqAFVfRHOJb3gVvMUEeQe
-O/hL9B4xXD1a3H3sDM5OuwB3sI2sxmq5VxchAiEA38VvBsPqfLPBBVlT3AOZbJy1
-iP6G9T9sHOJz7dcNhKUCIQDYRtk5N7xb/EPR/aRE0tN8Ov0jmYjqgL+x7bL9sUJq
-OQIhAKeMQP1D5Dq+1E0Rf+v8b8y/2j3gOBVIyNZG1vfyiE0lAiAJDR/JrdPPbU0C
-U2MFU5HiZ8yF+fW3xKX9y/ySb/N98QIhAKfQ0fDJVzC8aMQ9P/t/7xYXnsRG8T3t
-T9v8i1PO0N0Y
------END PRIVATE KEY-----"#;
+    /// Self-signed cert + key generated at test time (no key material committed).
+    fn test_cert_and_key() -> (String, String) {
+        let ck = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+        (ck.cert.pem(), ck.key_pair.serialize_pem())
+    }
 
     fn create_temp_file(content: &str) -> NamedTempFile {
         let mut file = NamedTempFile::new().unwrap();
@@ -263,8 +246,9 @@ T9v8i1PO0N0Y
 
     #[test]
     fn test_tls_builder_creation() {
-        let cert_file = create_temp_file(TEST_CERT);
-        let key_file = create_temp_file(TEST_KEY);
+        let (test_cert, test_key) = test_cert_and_key();
+        let cert_file = create_temp_file(&test_cert);
+        let key_file = create_temp_file(&test_key);
 
         let config = SecurityConfig {
             grpc_tls_enabled: true,
@@ -279,8 +263,9 @@ T9v8i1PO0N0Y
 
     #[test]
     fn test_build_server_config() {
-        let cert_file = create_temp_file(TEST_CERT);
-        let key_file = create_temp_file(TEST_KEY);
+        let (test_cert, test_key) = test_cert_and_key();
+        let cert_file = create_temp_file(&test_cert);
+        let key_file = create_temp_file(&test_key);
 
         let builder = TlsConfigBuilder::new(
             cert_file.path().to_string_lossy().to_string(),
@@ -293,8 +278,9 @@ T9v8i1PO0N0Y
 
     #[test]
     fn test_build_client_config() {
-        let cert_file = create_temp_file(TEST_CERT);
-        let key_file = create_temp_file(TEST_KEY);
+        let (test_cert, test_key) = test_cert_and_key();
+        let cert_file = create_temp_file(&test_cert);
+        let key_file = create_temp_file(&test_key);
 
         let builder = TlsConfigBuilder::new(
             cert_file.path().to_string_lossy().to_string(),
