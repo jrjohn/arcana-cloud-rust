@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.4](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.3.3...v1.3.4) (2026-12-01)
+
+
+### Bug Fixes
+
+* **deps:** update rust crate metrics-exporter-prometheus to 0.19 ([#283](https://github.com/jrjohn/arcana-cloud-rust/issues/283)) ([7f4baef](https://github.com/jrjohn/arcana-cloud-rust/commit/7f4baef1f164d59a5dcc9c05bd30d91a316009f6))
+* **deps:** update rust crate rcgen to 0.14 ([#284](https://github.com/jrjohn/arcana-cloud-rust/issues/284)) ([754fa98](https://github.com/jrjohn/arcana-cloud-rust/commit/754fa98c6d82892fe9480fedaa2001772be42e92))
+
 ## [1.3.3](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.3.2...v1.3.3) (2026-12-01)
 
 
