@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.5](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.3.4...v1.3.5) (2026-12-02)
+
+
+### Bug Fixes
+
+* **deps:** update rust crate metrics to v0.25.1 ([#286](https://github.com/jrjohn/arcana-cloud-rust/issues/286)) ([21cb0e3](https://github.com/jrjohn/arcana-cloud-rust/commit/21cb0e31f29b1b42716f4a2fc6ef0fed17187e2d))
+
 ## [1.3.4](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.3.3...v1.3.4) (2026-12-01)
 
 
