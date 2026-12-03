@@ -23,5 +23,10 @@ WORKDIR /app
 COPY --from=builder /app/target/release/arcana-server .
 COPY --from=builder /app/config ./config
 COPY --from=builder /app/migrations ./migrations
+# Run as a fixed non-root UID (matches runAsUser in the k8s manifests). The only
+# path the server writes is the plugin directory (./plugins, created on start).
+RUN groupadd -g 10001 arcana && useradd -u 10001 -g 10001 -M -s /usr/sbin/nologin arcana \
+    && mkdir -p /app/plugins && chown 10001:10001 /app/plugins
+USER 10001:10001
 EXPOSE 8080 9090
 CMD ["/app/arcana-server"]

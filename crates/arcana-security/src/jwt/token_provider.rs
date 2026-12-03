@@ -468,7 +468,7 @@ mod tests {
 
     fn create_test_provider() -> TokenProvider {
         let config = SecurityConfig {
-            jwt_secret: "test-secret-key-for-testing-only".to_string(),
+            jwt_secret: "test-secret-key-for-testing-only".to_string(), // safe-qube:allow(SQ002) test-only fixture inside #[cfg(test)], never used at runtime until=2027-06-01
             jwt_access_expiration_secs: 3600,
             jwt_refresh_expiration_secs: 86400,
             jwt_issuer: "test-issuer".to_string(),
@@ -604,7 +604,7 @@ mod tests {
     fn test_wrong_signature_fails() {
         let provider1 = create_test_provider();
         let config2 = SecurityConfig {
-            jwt_secret: "different-secret-key-for-testing".to_string(),
+            jwt_secret: "different-secret-key-for-testing".to_string(), // safe-qube:allow(SQ002) test-only fixture inside #[cfg(test)], never used at runtime until=2027-06-01
             jwt_access_expiration_secs: 3600,
             jwt_refresh_expiration_secs: 86400,
             jwt_issuer: "test-issuer".to_string(),

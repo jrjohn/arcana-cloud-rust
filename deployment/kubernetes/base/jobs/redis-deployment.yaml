@@ -19,10 +19,23 @@ spec:
         component: jobs-redis
         tier: cache
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: redis
           image: redis:7-alpine
           imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
           ports:
             - name: redis
               containerPort: 6379
@@ -61,16 +74,13 @@ spec:
             timeoutSeconds: 3
             failureThreshold: 3
           volumeMounts:
+            - name: tmp
+              mountPath: /tmp
             - name: redis-data
               mountPath: /data
-          securityContext:
-            allowPrivilegeEscalation: false
-            runAsNonRoot: true
-            runAsUser: 999
-            capabilities:
-              drop:
-                - ALL
       volumes:
+        - name: tmp
+          emptyDir: {}
         - name: redis-data
           emptyDir: {}
 ---
@@ -115,10 +125,26 @@ spec:
         component: jobs-redis-ha
         tier: cache
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: tmp
+          emptyDir: {}
       containers:
         - name: redis
           image: redis:7-alpine
           imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
           ports:
             - name: redis
               containerPort: 6379
@@ -139,6 +165,8 @@ spec:
               memory: "2Gi"
               cpu: "1"
           volumeMounts:
+            - name: tmp
+              mountPath: /tmp
             - name: redis-data
               mountPath: /data
   volumeClaimTemplates:

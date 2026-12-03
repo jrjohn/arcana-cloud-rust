@@ -1,0 +1,9 @@
+ignore:
+  - id: DS-0002
+    path: Dockerfile.coverage
+    reason: CI-only coverage toolchain image (cargo-llvm-cov), never deployed; it writes to a root-owned bind mount and cargo registry/target volumes under DinD, so a non-root USER breaks the coverage lane.
+    expires: 2027-06-01
+  - id: KSV-0109
+    path: deployment/kubernetes/base/configmap.yaml
+    reason: False positive - only match is the key ARCANA_SECURITY__PASSWORD_HASH_COST (an Argon2 cost factor, value "12"); the JWT secret and DB URL live in the Secret, not this ConfigMap.
+    expires: 2027-06-01

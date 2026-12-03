@@ -265,7 +265,8 @@ pub struct SecurityConfig {
 impl Default for SecurityConfig {
     fn default() -> Self {
         Self {
-            jwt_secret: "change-me-in-production".to_string(),
+            // No baked-in secret: it must come from config/env; validation rejects an empty one.
+            jwt_secret: String::new(),
             jwt_access_expiration_secs: 3600,      // 1 hour
             jwt_refresh_expiration_secs: 604_800,   // 7 days
             jwt_issuer: "arcana-cloud".to_string(),
@@ -487,7 +488,7 @@ mod tests {
         assert_eq!(config.app.environment, "development");
         assert_eq!(config.server.rest_port, 8080);
         assert_eq!(config.server.grpc_port, 9090);
-        assert!(config.security.jwt_secret.len() > 0);
+        assert!(config.security.jwt_secret.is_empty());
     }
 
     #[test]
@@ -628,7 +629,7 @@ mod tests {
     #[test]
     fn test_security_config_interface_methods() {
         let config = SecurityConfig::default();
-        assert_eq!(config.jwt_secret(), "change-me-in-production");
+        assert_eq!(config.jwt_secret(), "");
         assert_eq!(config.jwt_access_expiration_secs(), 3600);
         assert_eq!(config.jwt_refresh_expiration_secs(), 604800);
         assert_eq!(config.jwt_issuer(), "arcana-cloud");

@@ -21,9 +21,22 @@ spec:
         app.kubernetes.io/component: database
         app.kubernetes.io/part-of: arcana
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: mysql
           image: mysql:8.0
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
           ports:
             - containerPort: 3306
           env:
@@ -43,6 +56,10 @@ spec:
               memory: "512Mi"
               cpu: "500m"
           volumeMounts:
+            - name: mysql-run
+              mountPath: /var/run/mysqld
+            - name: tmp
+              mountPath: /tmp
             - name: mysql-data
               mountPath: /var/lib/mysql
           readinessProbe:
@@ -55,6 +72,10 @@ spec:
             initialDelaySeconds: 10
             periodSeconds: 5
       volumes:
+        - name: mysql-run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
         - name: mysql-data
           emptyDir: {}
 ---

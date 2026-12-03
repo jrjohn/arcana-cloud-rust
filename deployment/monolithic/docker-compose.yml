@@ -19,7 +19,7 @@ services:
       # Postgres URL in config/default.toml.
       - ARCANA_DATABASE__URL=mysql://arcana:arcana@mysql:3306/arcana
       - ARCANA_REDIS__URL=redis://redis:6379
-      - ARCANA_SECURITY__JWT_SECRET=${JWT_SECRET:-change-me-in-production}
+      - ARCANA_SECURITY__JWT_SECRET=${JWT_SECRET:?set JWT_SECRET to >= 32 random chars, e.g. openssl rand -hex 32}
       # Local stack, no certificate pair mounted; production.toml enables gRPC
       # TLS and the process refuses to start without one.
       - ARCANA_SECURITY__GRPC_TLS_ENABLED=false
