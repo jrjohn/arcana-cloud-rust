@@ -102,7 +102,7 @@ mod tests {
     #[test]
     fn auth_middleware_state_new_stores_token_provider() {
         let config = Arc::new(SecurityConfig {
-            jwt_secret: "test-secret-at-least-32-chars-long!!".to_string(),
+            jwt_secret: "test-secret-at-least-32-chars-long!!".to_string(), // safe-qube:allow(SQ002) test-only fixture inside #[cfg(test)], never used at runtime until=2027-06-01
             jwt_access_expiration_secs: 3600,
             jwt_refresh_expiration_secs: 604800,
             jwt_issuer: "test".to_string(),
@@ -121,7 +121,7 @@ mod tests {
     #[test]
     fn auth_middleware_state_from_provider_creates_state() {
         let config = Arc::new(SecurityConfig {
-            jwt_secret: "test-secret-at-least-32-chars-long!!".to_string(),
+            jwt_secret: "test-secret-at-least-32-chars-long!!".to_string(), // safe-qube:allow(SQ002) test-only fixture inside #[cfg(test)], never used at runtime until=2027-06-01
             jwt_access_expiration_secs: 3600,
             jwt_refresh_expiration_secs: 604800,
             jwt_issuer: "test".to_string(),
@@ -139,7 +139,7 @@ mod tests {
     #[test]
     fn auth_middleware_state_clone() {
         let config = Arc::new(SecurityConfig {
-            jwt_secret: "test-secret-at-least-32-chars-long!!".to_string(),
+            jwt_secret: "test-secret-at-least-32-chars-long!!".to_string(), // safe-qube:allow(SQ002) test-only fixture inside #[cfg(test)], never used at runtime until=2027-06-01
             jwt_access_expiration_secs: 3600,
             jwt_refresh_expiration_secs: 604800,
             jwt_issuer: "test".to_string(),

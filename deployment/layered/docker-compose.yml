@@ -112,7 +112,7 @@ services:
       ARCANA_SERVER__GRPC_PORT: 9090
       ARCANA_DEPLOYMENT__REPOSITORY_URL: http://repository:9090
       # Security configuration
-      ARCANA_SECURITY__JWT_SECRET: ${JWT_SECRET:-change-me-in-production}
+      ARCANA_SECURITY__JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET to >= 32 random chars, e.g. openssl rand -hex 32}
       ARCANA_SECURITY__JWT_ISSUER: arcana-cloud
       ARCANA_SECURITY__JWT_AUDIENCE: arcana-api
       ARCANA_SECURITY__PASSWORD_HASH_COST: 12
@@ -149,7 +149,7 @@ services:
       ARCANA_SERVER__REST_PORT: 8080
       ARCANA_DEPLOYMENT__SERVICE_URL: http://service:9090
       # Security configuration for JWT validation
-      ARCANA_SECURITY__JWT_SECRET: ${JWT_SECRET:-change-me-in-production}
+      ARCANA_SECURITY__JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET to >= 32 random chars, e.g. openssl rand -hex 32}
       ARCANA_SECURITY__JWT_ISSUER: arcana-cloud
       ARCANA_SECURITY__JWT_AUDIENCE: arcana-api
     ports:

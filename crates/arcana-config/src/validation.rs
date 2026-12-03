@@ -501,7 +501,7 @@ mod tests {
 
     fn valid_config() -> AppConfig {
         let mut config = AppConfig::default();
-        config.security.jwt_secret = "a".repeat(32); // Valid length
+        config.security.jwt_secret = "a".repeat(32); // Valid length // safe-qube:allow(SQ002) test-only fixture inside #[cfg(test)], never used at runtime until=2027-06-01
         // DATABASE_URL env var may not be set in test env; provide a valid URL
         config.database.url = "mysql://user:pass@localhost:3306/testdb".to_string();
         config
@@ -516,7 +516,7 @@ mod tests {
     #[test]
     fn test_jwt_secret_too_short() {
         let mut config = valid_config();
-        config.security.jwt_secret = "short".to_string();
+        config.security.jwt_secret = "short".to_string(); // safe-qube:allow(SQ002) test-only fixture inside #[cfg(test)], never used at runtime until=2027-06-01
 
         let result = ConfigValidator::validate(&config);
         assert!(result.is_err());
@@ -612,7 +612,7 @@ mod tests {
         // A worker pod mounts neither secret; requiring them would only mean
         // granting credentials that the role never uses.
         let mut config = AppConfig::default();
-        config.security.jwt_secret = "too-short".to_string();
+        config.security.jwt_secret = "too-short".to_string(); // safe-qube:allow(SQ002) test-only fixture inside #[cfg(test)], never used at runtime until=2027-06-01
         config.database.url = String::new();
 
         for layer in [DeploymentLayer::Worker, DeploymentLayer::Scheduler] {
@@ -628,7 +628,7 @@ mod tests {
     fn test_api_roles_still_require_a_jwt_secret() {
         // The same relaxation must not leak into a role that signs tokens.
         let mut config = AppConfig::default();
-        config.security.jwt_secret = "too-short".to_string();
+        config.security.jwt_secret = "too-short".to_string(); // safe-qube:allow(SQ002) test-only fixture inside #[cfg(test)], never used at runtime until=2027-06-01
 
         for layer in [
             DeploymentLayer::All,
@@ -779,7 +779,7 @@ mod tests {
     #[test]
     fn test_multiple_errors() {
         let mut config = valid_config();
-        config.security.jwt_secret = "short".to_string();
+        config.security.jwt_secret = "short".to_string(); // safe-qube:allow(SQ002) test-only fixture inside #[cfg(test)], never used at runtime until=2027-06-01
         config.server.rest_port = 0;
         config.database.min_connections = 100;
         config.database.max_connections = 10;

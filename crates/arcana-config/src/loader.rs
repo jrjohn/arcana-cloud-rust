@@ -279,7 +279,7 @@ mod tests {
     #[test]
     fn test_security_config_default() {
         let config = SecurityConfig::default();
-        assert!(!config.jwt_secret.is_empty());
+        assert!(config.jwt_secret.is_empty());
         assert!(!config.jwt_issuer.is_empty());
         assert!(!config.jwt_audience.is_empty());
         assert!(config.jwt_access_expiration_secs > 0);

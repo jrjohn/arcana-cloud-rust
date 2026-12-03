@@ -10,7 +10,7 @@
 FROM rust:1.100.1 AS builder
 
 # Install build dependencies
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     protobuf-compiler \
     libprotobuf-dev \
     && rm -rf /var/lib/apt/lists/*
@@ -34,7 +34,7 @@ FROM debian:bookworm-slim
 ARG LAYER=controller
 
 # Install runtime dependencies
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     wget \
     && rm -rf /var/lib/apt/lists/*
@@ -49,9 +49,9 @@ COPY config/ ./config/
 COPY migrations/ ./migrations/
 
 # Create non-root user
-RUN useradd -m -s /bin/bash arcana
-RUN chown -R arcana:arcana /app
-USER arcana
+RUN groupadd -g 10001 arcana && useradd -u 10001 -g 10001 -M -s /usr/sbin/nologin arcana \
+    && mkdir -p /app/plugins && chown 10001:10001 /app/plugins
+USER 10001:10001
 
 # Expose ports based on layer
 # Controller: REST 8080
