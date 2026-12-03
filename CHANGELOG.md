@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.6](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.3.5...v1.3.6) (2026-12-03)
+
+
+### Bug Fixes
+
+* **security:** safe-qube 55.8 → 96.3 ([#289](https://github.com/jrjohn/arcana-cloud-rust/issues/289)) ([79bc42b](https://github.com/jrjohn/arcana-cloud-rust/commit/79bc42bae7b5d1e6657203637e938f2d8579a378))
+
 ## [1.3.5](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.3.4...v1.3.5) (2026-12-02)
 
 
