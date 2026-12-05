@@ -1,0 +1,27 @@
+# Cross-account access checks run by `safe-qube dast` against the CI layered stack
+# (Jenkinsfile stage "DAST (observe)"). Paths/shapes from crates/arcana-rest/src/controllers
+# and crates/arcana-service/src/dto/auth_dto.rs (response envelope: {"data": AuthResponse}).
+steps:
+  - name: register A
+    request: {method: POST, path: /api/v1/auth/register, json: {username: "sqa{rand}a", email: "sqa{rand}a@ci.test", password: "Pw{rand}!aA1"}}
+    capture: {a_token: data.access_token, a_id: data.user.id}
+  - name: register B
+    request: {method: POST, path: /api/v1/auth/register, json: {username: "sqa{rand}b", email: "sqa{rand}b@ci.test", password: "Pw{rand}!bB1"}}
+    capture: {b_token: data.access_token}
+checks:
+  - name: A reads own profile
+    control: true
+    request: {method: GET, path: "/api/v1/users/{a_id}", auth: a_token}
+    expect: [200]
+  - name: B cannot read A's profile
+    request: {method: GET, path: "/api/v1/users/{a_id}", auth: b_token}
+    expect: [403, 404]
+  - name: anonymous cannot read A's profile
+    request: {method: GET, path: "/api/v1/users/{a_id}"}
+    expect: [401, 403]
+  - name: normal user cannot list all users (admin only)
+    request: {method: GET, path: /api/v1/users, auth: b_token}
+    expect: [403]
+  - name: B cannot update A's profile
+    request: {method: PUT, path: "/api/v1/users/{a_id}", auth: b_token, json: {first_name: "pwned"}}
+    expect: [403, 404]
