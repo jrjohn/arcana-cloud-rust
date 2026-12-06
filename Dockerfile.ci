@@ -19,7 +19,7 @@ RUN cargo build --release -p arcana-server
 
 # Healthcheck helpers: one static busybox serves as `wget` (compose HTTP checks)
 # and `nc` (gRPC port checks) — no shell, no package manager in the runtime.
-FROM busybox:1.37-musl AS tools
+FROM busybox:1.38-musl AS tools
 RUN mkdir -p /out/plugins
 
 # Runtime: distroless cc on Debian 13 (same glibc as the rust:1.100.1 builder).
