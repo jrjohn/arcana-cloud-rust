@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.10](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.3.9...v1.3.10) (2026-12-06)
+
+
+### Bug Fixes
+
+* **deps:** update busybox docker tag to v1.38 ([#299](https://github.com/jrjohn/arcana-cloud-rust/issues/299)) ([4c52bf6](https://github.com/jrjohn/arcana-cloud-rust/commit/4c52bf6d087cf82241c3ddf1a41a14cd8d6e3b8d))
+* **deps:** update rust crate redis to v1.8.4 ([#298](https://github.com/jrjohn/arcana-cloud-rust/issues/298)) ([5e18316](https://github.com/jrjohn/arcana-cloud-rust/commit/5e18316761f01ef4958f9002f72a79e901d64078))
+
 ## [1.3.9](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.3.8...v1.3.9) (2026-12-06)
 
 
