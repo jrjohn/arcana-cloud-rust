@@ -17,16 +17,25 @@ COPY config config
 COPY migrations migrations
 RUN cargo build --release -p arcana-server
 
-FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libssl3 wget && rm -rf /var/lib/apt/lists/*
+# Healthcheck helpers: one static busybox serves as `wget` (compose HTTP checks)
+# and `nc` (gRPC port checks) — no shell, no package manager in the runtime.
+FROM busybox:1.37-musl AS tools
+RUN mkdir -p /out/plugins
+
+# Runtime: distroless cc on Debian 13 (same glibc as the rust:1.100.1 builder).
+# arcana-server links only libc/libm/libgcc_s (rustls, no libssl). Replaces
+# debian:bookworm-slim, which carried an unfixable zlib1g CRITICAL (CVE-2023-45853)
+# plus util-linux/pam/perl/ncurses highs that the app never used.
+FROM gcr.io/distroless/cc-debian13:nonroot
 WORKDIR /app
+COPY --from=tools /bin/busybox /usr/local/bin/wget
+COPY --from=tools /bin/busybox /usr/local/bin/nc
 COPY --from=builder /app/target/release/arcana-server .
 COPY --from=builder /app/config ./config
 COPY --from=builder /app/migrations ./migrations
-# Run as a fixed non-root UID (matches runAsUser in the k8s manifests). The only
-# path the server writes is the plugin directory (./plugins, created on start).
-RUN groupadd -g 10001 arcana && useradd -u 10001 -g 10001 -M -s /usr/sbin/nologin arcana \
-    && mkdir -p /app/plugins && chown 10001:10001 /app/plugins
+# The only path the server writes is the plugin directory (./plugins, created on start).
+COPY --from=tools --chown=10001:10001 /out/plugins /app/plugins
+# Fixed non-root UID (matches runAsUser in the k8s manifests).
 USER 10001:10001
 EXPOSE 8080 9090
 CMD ["/app/arcana-server"]
