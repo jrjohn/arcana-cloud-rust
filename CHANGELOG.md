@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.9](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.3.8...v1.3.9) (2026-12-06)
+
+
+### Bug Fixes
+
+* **image:** 1/26 → 0/0 critical/high ([#296](https://github.com/jrjohn/arcana-cloud-rust/issues/296)) ([152bcf8](https://github.com/jrjohn/arcana-cloud-rust/commit/152bcf8a80aef01442866edc82ff6fcf306f54d2))
+* **image:** runtime 改 distroless cc-debian13,critical/high 1/26 → 0/0 ([152bcf8](https://github.com/jrjohn/arcana-cloud-rust/commit/152bcf8a80aef01442866edc82ff6fcf306f54d2))
+
 ## [1.3.8](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.3.7...v1.3.8) (2026-12-05)
 
 
