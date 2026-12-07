@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.11](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.3.10...v1.3.11) (2026-12-07)
+
+
+### Bug Fixes
+
+* **deps:** update rust crate serde_json to v1.0.156 ([#302](https://github.com/jrjohn/arcana-cloud-rust/issues/302)) ([728255d](https://github.com/jrjohn/arcana-cloud-rust/commit/728255db6aa5d4219576cfc25c9e4350bab6f763))
+
 ## [1.3.10](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.3.9...v1.3.10) (2026-12-06)
 
 
