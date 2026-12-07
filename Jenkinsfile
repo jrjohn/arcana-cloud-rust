@@ -488,6 +488,54 @@ pipeline {
             }
         }
 
+        // Supply chain: sign what was just pushed, BY DIGEST (a tag can be re-pointed;
+        // a digest cannot), then verify immediately. Key-pair cosign, no Rekor upload
+        // (private registry, offline verify). Signature lands in the same registry as a
+        // single-manifest `sha256-<digest>.sig` tag, so --provenance=false and the
+        // registry GC are unaffected. Observe mode: missing credentials -> UNSTABLE, never
+        // a silent green. See docs/image-signing.md.
+        stage("Sign Image") {
+            when { branch 'main' }
+            environment {
+                COSIGN_IMAGE = "gcr.io/projectsigstore/cosign:v2.4.1@sha256:b03690aa52bfe94054187142fba24dc54137650682810633901767d8a3e15b31"
+            }
+            steps {
+                script {
+                    try {
+                        withCredentials([
+                            file(credentialsId: 'cosign-private-key', variable: 'COSIGN_KEY_FILE'),
+                            string(credentialsId: 'cosign-password', variable: 'COSIGN_PASSWORD')
+                        ]) {
+                            sh '''
+                                set -eu
+                                REF=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "${IMAGE_TAG}:${VERSION}" | grep "^${IMAGE_TAG}@sha256:" | head -1 || true)
+                                [ -n "$REF" ] || { echo "no registry digest for ${IMAGE_TAG}:${VERSION}"; exit 1; }
+                                echo "signing $REF"
+                                # cosign image is distroless (no shell) and this DinD agent has no
+                                # workspace bind mounts: ship the key in as a tar via docker cp.
+                                KD=$(mktemp -d); trap 'rm -rf "$KD"' EXIT
+                                mkdir "$KD/k"; cp "$COSIGN_KEY_FILE" "$KD/k/cosign.key"; chmod 755 "$KD/k"; chmod 644 "$KD/k/cosign.key"
+                                cosign() {
+                                    C=$(docker create --network host -e COSIGN_PASSWORD "$COSIGN_IMAGE" "$@")
+                                    rc=0
+                                    { tar --no-xattrs -C "$KD" -cf - k | docker cp - "$C":/; } || rc=$?
+                                    [ $rc -ne 0 ] || docker start -a "$C" || rc=$?
+                                    docker rm -f "$C" >/dev/null 2>&1 || true
+                                    return $rc
+                                }
+                                cosign sign --yes --tlog-upload=false --key /k/cosign.key "$REF"
+                                cosign public-key --key /k/cosign.key > "$KD/k/cosign.pub"
+                                cosign verify --insecure-ignore-tlog=true --key /k/cosign.pub "$REF" >/dev/null
+                                echo "verified signature on $REF"
+                            '''
+                        }
+                    } catch (org.jenkinsci.plugins.credentialsbinding.impl.CredentialNotFoundException e) {
+                        unstable("image NOT signed: Jenkins credentials cosign-private-key / cosign-password missing (observe mode) - see docs/image-signing.md")
+                    }
+                }
+            }
+        }
+
         stage("Arch Qube Metrics") {
             when { branch 'main' }
             steps {
