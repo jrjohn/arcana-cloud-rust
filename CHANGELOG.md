@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.13](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.3.12...v1.3.13) (2026-12-08)
+
+
+### Bug Fixes
+
+* **deps:** update rust crate hyper to v1.13.1 ([#307](https://github.com/jrjohn/arcana-cloud-rust/issues/307)) ([663f7d3](https://github.com/jrjohn/arcana-cloud-rust/commit/663f7d317b3d46468c99f770118bb269f58275da))
+* **deps:** update rust crate rcgen to v0.14.12 ([#308](https://github.com/jrjohn/arcana-cloud-rust/issues/308)) ([4c3581c](https://github.com/jrjohn/arcana-cloud-rust/commit/4c3581c45aabf9eb2c36b7fee58e79609d307318))
+
 ## [1.3.12](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.3.11...v1.3.12) (2026-12-07)
 
 
