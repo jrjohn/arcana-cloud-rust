@@ -523,10 +523,13 @@ pipeline {
                                     docker rm -f "$C" >/dev/null 2>&1 || true
                                     return $rc
                                 }
+                                cp deployment/cosign.pub "$KD/k/cosign.pub"; chmod 644 "$KD/k/cosign.pub"
                                 cosign sign --yes --tlog-upload=false --key /k/cosign.key "$REF"
-                                cosign public-key --key /k/cosign.key > "$KD/k/cosign.pub"
-                                cosign verify --insecure-ignore-tlog=true --key /k/cosign.pub "$REF" >/dev/null
-                                echo "verified signature on $REF"
+                                # hard gate: must verify with the COMMITTED deployment/cosign.pub,
+                                # not a key derived from the private key we just signed with
+                                cosign verify --insecure-ignore-tlog=true --key /k/cosign.pub "$REF" >/dev/null \
+                                    || { echo "SIGNATURE GATE FAILED: $REF does not verify against deployment/cosign.pub"; exit 1; }
+                                echo "verified signature on $REF against deployment/cosign.pub"
                             '''
                         }
                     } catch (org.jenkinsci.plugins.credentialsbinding.impl.CredentialNotFoundException e) {
