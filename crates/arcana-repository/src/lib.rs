@@ -28,12 +28,12 @@
 //!         user_dao_impl.rs       ← MySqlUserDaoImpl
 //! ```
 //!
-//! The existing [`MySqlUserRepository`] is retained for backward
-//! compatibility and for direct use in the distributed gRPC module.
+//! There is one production path: `UserRepositoryImpl` → `UserDao` →
+//! `MySqlUserDaoImpl`. The remote tier (`remote::RemoteUserRepository`) is the
+//! only other `UserRepository` implementation.
 
 pub mod dao;
 pub mod pool;
-pub mod mysql;
 pub mod traits;
 pub mod r#impl;
 pub mod remote;
@@ -44,9 +44,8 @@ pub use pool::*;
 pub use traits::*;
 pub use r#impl::UserRepositoryImpl;
 
-// Re-export DAO and MySQL implementations for convenience
+// Re-export the DAO implementation for convenience
 pub use dao::MySqlUserDaoImpl;
-pub use mysql::*;
 
 #[cfg(test)]
 mod tests {

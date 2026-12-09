@@ -108,6 +108,49 @@ impl RetryPolicy {
 }
 
 /// Simple pseudo-random number generator for jitter.
+impl RetryPolicy {
+    /// Like [`execute`](Self::execute), but only retries errors for which
+    /// `is_retryable` returns `true`; any other error is returned at once.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first non-retryable error, or the last error once
+    /// `max_attempts` attempts have failed.
+    pub async fn execute_when<F, Fut, T, E, P>(&self, is_retryable: P, mut f: F) -> Result<T, E>
+    where
+        F: FnMut() -> Fut,
+        Fut: std::future::Future<Output = Result<T, E>>,
+        E: std::fmt::Display,
+        P: Fn(&E) -> bool,
+    {
+        let attempts = self.max_attempts.max(1);
+        let mut attempt = 0;
+
+        loop {
+            if attempt > 0 {
+                let delay = self.delay_for_attempt(attempt);
+                debug!("Retry attempt {} after {:?}", attempt, delay);
+                tokio::time::sleep(delay).await;
+            }
+
+            match f().await {
+                Ok(result) => return Ok(result),
+                Err(e) => {
+                    attempt += 1;
+                    if !is_retryable(&e) {
+                        debug!("Attempt {} failed with non-retryable error: {}", attempt, e);
+                        return Err(e);
+                    }
+                    debug!("Attempt {} failed: {}", attempt, e);
+                    if attempt >= attempts {
+                        return Err(e);
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn rand_simple() -> f64 {
     use std::time::SystemTime;
     let nanos = SystemTime::now()

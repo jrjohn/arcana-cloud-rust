@@ -21,7 +21,7 @@ layer = "all"
 protocol = "http"
 
 [database]
-url = "postgres://arcana:arcana@localhost:5432/arcana"
+url = "mysql://arcana:arcana@localhost:3306/arcana"
 min_connections = 5
 max_connections = 20
 connect_timeout_secs = 30
@@ -93,3 +93,17 @@ log_format = "pretty"
 metrics_enabled = true
 metrics_path = "/metrics"
 tracing_enabled = true
+
+# Applied to every call from one tier to another (service -> repository over gRPC).
+# circuit breaker -> retry (exponential backoff, retryable errors only) -> timeout per attempt
+[resilience]
+attempt_timeout_ms = 5000
+max_attempts = 3
+initial_backoff_ms = 100
+max_backoff_ms = 2000
+backoff_multiplier = 2.0
+jitter = true
+failure_threshold = 5
+success_threshold = 2
+open_duration_ms = 30000
+half_open_requests = 2

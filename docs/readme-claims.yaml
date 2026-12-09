@@ -1,0 +1,173 @@
+# README claim -> wiring + tests ledger, checked by arch-qube rule `readme-claims` (#23).
+# Format: ~/Documents/projects/arcana-arch-qube docs/readme-claims.md
+version: 1
+claims:
+  - id: resilience-circuit-breaker
+    readme: "Circuit Breaker**: Fail-fast with half-open recovery"
+    wired:
+      - symbol: ResilienceExecutor
+        from: crates/arcana-server/src/di.rs
+      - REMOTE_REPOSITORY_SERVICE
+      - call_when
+    tests:
+      - crates/arcana-repository/tests/remote_resilience.rs
+      - consecutive_failures_open_the_circuit_then_half_open_recovers
+      - unreachable_repository_tier_trips_the_circuit
+      - crates/arcana-server/tests/distributed_resilience.rs
+      - di_built_service_tier_opens_circuit_on_failing_repository_tier
+  - id: resilience-tiers
+    readme: "Resilience between tiers**: circuit breaker + retry"
+    wired:
+      - symbol: ResilienceSettings
+        from: crates/arcana-server/src/di.rs
+      - execute_when
+      - is_retryable
+      - error_from_status
+    tests:
+      - transient_failures_are_retried_until_success
+      - definitive_errors_are_not_retried_and_do_not_trip_the_circuit
+      - hung_remote_is_aborted_by_timeout
+      - transient_failures_survive_the_wire_as_retryable
+  - id: resilience-config
+    readme: "tuned under `[resilience]`"
+    wired:
+      - symbol: ResilienceConfig
+        from: crates/arcana-server/src/di.rs
+      - ResilienceSettings
+    tests:
+      - settings_follow_config
+      - di_built_service_tier_opens_circuit_on_failing_repository_tier
+  - id: rate-limiting
+    readme: "Rate Limiting** (Experimental)"
+    status: experimental
+    tests: []
+  - id: wasm-runtime
+    readme: "Wasmtime runtime (server integration Experimental)"
+    status: experimental
+    tests: []
+  - id: wasm-sandbox
+    readme: "WASM Plugin Sandboxing**: no imports"
+    status: experimental
+    tests: []
+  - id: job-priority
+    readme: "4 levels: Critical > High > Normal > Low"
+    wired:
+      - RedisJobQueue
+      - Priority
+    tests:
+      - test_priority_ordering
+      - test_priority_from_i8
+  - id: job-retry
+    readme: "Exponential, linear, fixed backoff"
+    wired:
+      - RetryStrategy
+    tests:
+      - test_exponential_backoff
+      - test_linear_backoff
+      - test_fixed_retry
+  - id: job-dlq
+    readme: "Automatic DLQ for exhausted retries"
+    wired:
+      - RedisJobQueue
+    tests:
+      - test_should_dlq_max_retries_exceeded
+  - id: job-delayed
+    readme: "`enqueue_delayed` exists, no caller or test yet"
+    status: experimental
+    tests: []
+  - id: job-cron
+    readme: "leader election runs, but no cron jobs are registered"
+    status: experimental
+    tests: []
+  - id: job-dedup
+    readme: "unique keys are checked on enqueue"
+    status: experimental
+    tests: []
+  - id: job-timeout
+    readme: "Worker-wide timeout"
+    wired:
+      - symbol: WorkerPoolConfig
+        from: crates/arcana-server/src/jobs_runtime.rs
+    tests:
+      - test_worker_config_job_timeout_duration
+  - id: job-metrics
+    readme: "metrics registered, counters not yet recorded"
+    status: experimental
+    tests: []
+  - id: rest
+    readme: "REST for browsers, gRPC for services"
+    wired:
+      - create_router
+      - GrpcServer
+    tests:
+      - test_health_check
+      - test_grpc_get_user_success
+  - id: security
+    readme: "JWT, Argon2, RBAC (mTLS **Experimental**"
+    wired:
+      - TokenProvider
+      - PasswordHasher
+      - auth_middleware
+    tests:
+      - test_generate_and_validate_tokens
+      - test_hash_and_verify
+  - id: mysql
+    readme: "MySQL via SQLx (PostgreSQL **Experimental**"
+    wired:
+      - symbol: MySqlUserDaoImpl
+        from: crates/arcana-server/src/di.rs
+    tests:
+      - crates/arcana-repository/tests/user_repository_test.rs
+      - test_concurrent_saves
+  - id: cache
+    readme: "Redis cache-aside with automatic invalidation"
+    wired:
+      - symbol: RedisCacheService
+        from: crates/arcana-server/src/di.rs
+    tests:
+      - test_disabled_cache
+  - id: domain-events
+    readme: "Domain Events** (Experimental)"
+    status: experimental
+    tests: []
+  - id: cqrs
+    readme: "CQRS-Ready** (Experimental)"
+    status: experimental
+    tests: []
+  - id: ssr
+    readme: "`arcana-ssr-engine` is not used by `arcana-server`"
+    status: experimental
+    tests: []
+  - id: plugin-server
+    readme: "the plugin manager is not started by `arcana-server` yet"
+    status: experimental
+    tests: []
+  - id: layered-http
+    readme: "HTTP tier transport not implemented"
+    status: experimental
+    tests: []
+  - id: k8s-http
+    readme: "same fallback to gRPC as Layered + HTTP"
+    status: experimental
+    tests: []
+non_features:
+  - readme: "Authentication | 16"
+    reason: test-count table ("Test Coverage by Feature"); the features themselves are claims above
+  - readme: "User Management | 19"
+    reason: test-count table ("Test Coverage by Feature"); the features themselves are claims above
+  - readme: "Authorization (RBAC) | 4"
+    reason: test-count table ("Test Coverage by Feature"); the features themselves are claims above
+  - readme: "Circuit Breaker / Retry / Timeout (fault injection over real gRPC) | 6"
+    reason: test-count table ("Test Coverage by Feature"); the features themselves are claims above
+  - readme: "WASM plugin execution | 4"
+    reason: test-count table ("Test Coverage by Feature"); the features themselves are claims above
+  - readme: "Rate Limiting (library only) | 7"
+    reason: test-count table ("Test Coverage by Feature"); the features themselves are claims above
+  - readme: "Configuration | 2"
+    reason: test-count table ("Test Coverage by Feature"); the features themselves are claims above
+  - readme: "Domain Events | 18"
+    reason: test-count table ("Test Coverage by Feature"); the features themselves are claims above
+  - readme: "DTOs & Validation | 32"
+    reason: test-count table ("Test Coverage by Feature"); the features themselves are claims above
+  - readme: "Entity Operations | 8"
+    reason: test-count table ("Test Coverage by Feature"); the features themselves are claims above

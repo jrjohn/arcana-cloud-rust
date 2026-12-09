@@ -1,6 +1,6 @@
 //! Remote auth service client via gRPC.
 
-use arcana_proto::{auth, user as user_proto};
+use arcana_proto::auth;
 use arcana_core::{ArcanaError, ArcanaResult, UserId};
 use arcana_security::Claims;
 use arcana_service::dto::{
@@ -133,7 +133,7 @@ impl AuthService for RemoteAuthServiceClient {
         let email = String::new();
         let role = inner
             .role
-            .map_or(arcana_core::UserRole::User, |r| from_proto_role(user_proto::UserRole::try_from(r).unwrap_or(user_proto::UserRole::User)));
+            .map_or(arcana_core::UserRole::User, arcana_proto::convert::role_from_i32);
         let expires_at = inner.expires_at.unwrap_or(0);
 
         Ok(Claims::new_access(
@@ -212,7 +212,7 @@ fn from_proto_auth_response(response: auth::AuthResponse) -> AuthResponse {
         id: UserId::parse(&u.id).unwrap_or_else(|_| UserId::new()),
         username: u.username,
         email: u.email,
-        role: from_proto_role(user_proto::UserRole::try_from(u.role).unwrap_or(user_proto::UserRole::User)),
+        role: arcana_proto::convert::role_from_i32(u.role),
         first_name: u.first_name,
         last_name: u.last_name,
     });
@@ -233,11 +233,3 @@ fn from_proto_auth_response(response: auth::AuthResponse) -> AuthResponse {
     }
 }
 
-fn from_proto_role(role: user_proto::UserRole) -> arcana_core::UserRole {
-    match role {
-        user_proto::UserRole::User | user_proto::UserRole::Unspecified => arcana_core::UserRole::User,
-        user_proto::UserRole::Moderator => arcana_core::UserRole::Moderator,
-        user_proto::UserRole::Admin => arcana_core::UserRole::Admin,
-        user_proto::UserRole::SuperAdmin => arcana_core::UserRole::SuperAdmin,
-    }
-}

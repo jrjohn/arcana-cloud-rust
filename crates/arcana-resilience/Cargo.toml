@@ -8,6 +8,7 @@ description = "Resilience patterns for Arcana Cloud Rust - circuit breaker, retr
 
 [dependencies]
 arcana-core.workspace = true
+arcana-config.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }
 tracing.workspace = true
 governor.workspace = true

@@ -217,6 +217,7 @@ version = "0.1.0"
 dependencies = [
  "arcana-config",
  "arcana-core",
+ "chrono",
  "prost",
  "prost-types",
  "rcgen",
@@ -234,6 +235,7 @@ dependencies = [
  "arcana-config",
  "arcana-core",
  "arcana-proto",
+ "arcana-resilience",
  "async-trait",
  "chrono",
  "serde",
@@ -251,6 +253,7 @@ dependencies = [
 name = "arcana-resilience"
 version = "0.1.0"
 dependencies = [
+ "arcana-config",
  "arcana-core",
  "async-trait",
  "governor",
@@ -315,11 +318,13 @@ dependencies = [
  "arcana-core",
  "arcana-grpc",
  "arcana-jobs",
+ "arcana-proto",
  "arcana-repository",
  "arcana-resilience",
  "arcana-rest",
  "arcana-security",
  "arcana-service",
+ "async-trait",
  "axum",
  "criterion",
  "deadpool-redis",
@@ -332,6 +337,7 @@ dependencies = [
  "serde_json",
  "shaku",
  "tokio",
+ "tonic",
  "tower-http 0.7.1",
  "tracing",
  "tracing-opentelemetry",

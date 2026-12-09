@@ -7,7 +7,7 @@
 [![Tonic](.github/badges/tonic-0-14-blue-f4f15430.svg)](https://github.com/hyperium/tonic)
 [![Wasmtime](.github/badges/wasmtime-51-purple-9da1efef.svg)](https://wasmtime.dev/)
 [![Tests](.github/badges/tests-694-passing-success-673ad745.svg)](https://github.com/jrjohn/arcana-cloud-rust)
-[![License](.github/badges/license-mit-blue-svg-fd43213b.svg)](LICENSE)
+![License](.github/badges/license-mit-blue-svg-fd43213b.svg)
 
 <!-- agent-managed badges START -->
 <p align="center">
@@ -23,7 +23,7 @@
 </p>
 <!-- arch-rank END -->
 
-Enterprise-grade Rust microservices framework implementing Clean Architecture with dual-protocol support (REST/gRPC), WASM plugin system, and comprehensive resilience patterns. Achieves **2.1x performance improvement** with gRPC over HTTP/JSON.
+Enterprise-grade Rust microservices framework implementing Clean Architecture with dual-protocol support (REST/gRPC), a Wasmtime plugin runtime, and circuit breaker + retry + timeout on every call between tiers. Every feature claim below is either wired into the running server with a test, or marked **Experimental** on the same line; the machine-readable list is [`docs/readme-claims.yaml`](docs/readme-claims.yaml). Achieves **2.1x performance improvement** with gRPC over HTTP/JSON.
 
 ---
 
@@ -144,9 +144,9 @@ mindmap
       2.1x Speedup
     WASM Plugins
       Wasmtime Runtime
-      Sandboxed Execution
-      Hot Reload
-      Signature Verification
+      Sandboxed Execution (fuel + memory cap, no imports)
+      Hot Reload (Experimental: not implemented)
+      Signature Verification (Experimental: not implemented)
     Job Queue
       Redis Backend
       Priority Queues
@@ -156,21 +156,21 @@ mindmap
       JWT Auth
       Argon2 Hashing
       RBAC
-      mTLS Support
+      mTLS Support (Experimental: TLS builders exist, not wired at startup)
     Resilience
       Circuit Breaker
       Retry Policies
-      Rate Limiting
+      Rate Limiting (Experimental: library only, not on any request path)
       Timeouts
     Deployment
       Monolithic
-      Layered HTTP
+      Layered HTTP (Experimental: falls back to gRPC)
       Layered gRPC
       Kubernetes
     Observability
       Tracing
-      Prometheus Metrics
-      Structured Logging
+      Prometheus Metrics (worker/scheduler roles only)
+      Structured Logging (Experimental: log_format=json disables stdout)
 ```
 
 ---
@@ -182,10 +182,10 @@ The framework supports 5 deployment configurations optimized for different scena
 | Mode | Description | Use Case | Latency |
 |------|-------------|----------|---------|
 | **Monolithic** | All layers in single process | Development, small deployments | 0.5ms |
-| **Layered + HTTP** | REST-based tier communication | Simple distributed | 2.8ms |
+| **Layered + HTTP** | **Experimental:** HTTP tier transport not implemented; this mode currently falls back to gRPC | Simple distributed | 2.8ms |
 | **Layered + gRPC** | High-performance tier communication | Production distributed | 1.2ms |
-| **Kubernetes + HTTP** | K8s with REST between services | Cloud-native | 3.2ms |
-| **Kubernetes + gRPC** | K8s with gRPC + mTLS | Production cloud | 1.5ms |
+| **Kubernetes + HTTP** | **Experimental:** same fallback to gRPC as Layered + HTTP | Cloud-native | 3.2ms |
+| **Kubernetes + gRPC** | K8s with gRPC (mTLS **Experimental**: not enabled at startup) | Production cloud | 1.5ms |
 
 ### Deployment Mode Comparison
 
@@ -227,9 +227,36 @@ The framework supports 5 deployment configurations optimized for different scena
 
 ---
 
+## Resilience Between Tiers
+
+In layered deployments the service tier reaches the repository tier through `RemoteUserRepository` (gRPC). DI (`build_distributed_service_module`) injects a `ResilienceExecutor` built from the `[resilience]` config section, and every call runs as:
+
+```
+circuit breaker ─► retry (exponential backoff, transient errors only) ─► timeout per attempt ─► gRPC call
+```
+
+- **Retried**: `UNAVAILABLE` / `RESOURCE_EXHAUSTED` / `ABORTED` (→ `ExternalService`) and `DEADLINE_EXCEEDED` / attempt timeout (→ `Timeout`). Database errors on the repository tier are sent as `UNAVAILABLE`.
+- **Never retried, never trips the breaker**: `NOT_FOUND`, `INVALID_ARGUMENT`, `ALREADY_EXISTS`, auth errors.
+- **Open circuit**: calls return `ArcanaError::CircuitBreakerOpen` immediately without touching the network; after `open_duration_ms` a half-open probe decides whether to close.
+- `save` is attempted once (an insert is not safe to repeat); all other repository calls are idempotent and retried.
+
+| Key (`[resilience]`, env `ARCANA_RESILIENCE__…`) | Default |
+|---|---|
+| `attempt_timeout_ms` | 5000 |
+| `max_attempts` | 3 |
+| `initial_backoff_ms` / `max_backoff_ms` / `backoff_multiplier` / `jitter` | 100 / 2000 / 2.0 / true |
+| `failure_threshold` / `success_threshold` | 5 / 2 |
+| `open_duration_ms` / `half_open_requests` | 30000 / 2 |
+
+Fault-injection tests start a real tonic repository server in front of a scripted fake and drive the production client: `crates/arcana-repository/tests/remote_resilience.rs`, plus the DI-level test `crates/arcana-server/tests/distributed_resilience.rs`.
+
+---
+
 ## Plugin System (WASM)
 
-The framework features a WebAssembly-based plugin system using Wasmtime for sandboxed, secure extensibility.
+`arcana-plugin-runtime` compiles and runs core WebAssembly modules with Wasmtime: `PluginManager::install_plugin` compiles the module, rejects any module that imports host functions, and reads its JSON descriptor from the exports `arcana_descriptor_ptr` / `arcana_descriptor_len`; `call_plugin` runs an export of an active plugin in a fresh store with a fuel budget and a memory cap; `initialize` loads every `*.wasm` in the plugin directory (tests: `crates/arcana-plugin-runtime/tests/wasm_execution.rs`).
+
+> **Experimental:** the plugin manager is not started by `arcana-server` yet, there is no `/api/v1/plugins` route, and the lifecycle hooks (`on_enable` / `on_event`), extension points, hot reload and signature verification shown below are design, not implemented. `plugins/arcana-audit-plugin` uses the planned Rust API and is not loadable by the current ABI.
 
 ### Plugin Architecture
 
@@ -271,7 +298,7 @@ flowchart LR
     style Extensions fill:#e0f2fe
 ```
 
-### Plugin Lifecycle
+### Plugin Lifecycle (Experimental: hooks not implemented)
 
 ```mermaid
 sequenceDiagram
@@ -298,7 +325,7 @@ sequenceDiagram
     Plugin-->>Runtime: Ok(())
 ```
 
-### Extension Points
+### Extension Points (Experimental: design only)
 
 | Extension | Description | Use Case |
 |-----------|-------------|----------|
@@ -418,13 +445,13 @@ flowchart TB
 | Feature | Description |
 |---------|-------------|
 | **Priority Queues** | 4 levels: Critical > High > Normal > Low |
-| **Retry Policies** | Exponential, linear, fixed backoff with jitter |
+| **Retry Policies** | Exponential, linear, fixed backoff |
 | **Dead Letter Queue** | Automatic DLQ for exhausted retries |
-| **Delayed Jobs** | Schedule jobs for future execution |
-| **Cron Scheduling** | Recurring jobs with leader election |
-| **Deduplication** | Unique keys prevent duplicate jobs |
-| **Job Timeout** | Configurable per-job timeouts |
-| **Prometheus Metrics** | Comprehensive monitoring |
+| **Delayed Jobs** | **Experimental:** `enqueue_delayed` exists, no caller or test yet |
+| **Cron Scheduling** | **Experimental:** leader election runs, but no cron jobs are registered |
+| **Deduplication** | **Experimental:** unique keys are checked on enqueue (TTL fixed at 1 h), no test yet |
+| **Job Timeout** | Worker-wide timeout (per-job timeout **Experimental**) |
+| **Prometheus Metrics** | **Experimental:** metrics registered, counters not yet recorded |
 
 ### Defining a Job
 
@@ -587,6 +614,8 @@ The worker and the scheduler are the same binary as the API pods, selected by
 
 ## Server-Side Rendering
 
+> **Experimental:** `arcana-ssr-engine` is not used by `arcana-server` and has no JS runtime; the diagram below is the intended design.
+
 ```mermaid
 sequenceDiagram
     participant Client
@@ -620,7 +649,7 @@ sequenceDiagram
 ### Prerequisites
 
 - **Rust** 1.75+ with cargo
-- **MySQL** 8.0+ or **PostgreSQL** 15+
+- **MySQL** 8.0+ (PostgreSQL: **Experimental**, not implemented)
 - **Docker** & Docker Compose (optional)
 - **kubectl** + Kubernetes cluster (for K8s deployment)
 
@@ -704,14 +733,15 @@ curl -X POST http://localhost:8080/api/v1/auth/register \
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/health` | Health check |
-| GET | `/metrics` | Prometheus metrics |
-| GET | `/api/v1/plugins` | List loaded plugins |
+| GET | `/metrics` | Prometheus metrics (worker / scheduler roles only; **Experimental** on API roles) |
+| GET | `/api/v1/plugins` | **Experimental:** not routed yet |
 
 ### gRPC Services
 
-- `arcana.auth.v1.AuthService` - Authentication operations
-- `arcana.user.v1.UserService` - User CRUD operations
-- `arcana.health.v1.HealthService` - Health checking
+- `arcana.auth.AuthService` - Authentication operations
+- `arcana.user.UserService` - User CRUD operations
+- `arcana.health.Health` - Health checking
+- `arcana.repository.RepositoryService` - Repository tier (layered mode; called through circuit breaker + retry + timeout)
 
 ---
 
@@ -905,7 +935,7 @@ ARCANA_PLUGINS__DIRECTORY=./plugins
 
 # Observability
 ARCANA_OBSERVABILITY__LOG_LEVEL=info
-ARCANA_OBSERVABILITY__LOG_FORMAT=json
+ARCANA_OBSERVABILITY__LOG_FORMAT=pretty   # json is Experimental: currently disables stdout logs
 ```
 
 ---
@@ -1016,8 +1046,9 @@ open tarpaulin-report.html
 | Authentication | 16 | ✅ |
 | User Management | 19 | ✅ |
 | Authorization (RBAC) | 4 | ✅ |
-| Circuit Breaker | 2 | ✅ |
-| Rate Limiting | 2 | ✅ |
+| Circuit Breaker / Retry / Timeout (fault injection over real gRPC) | 6 | ✅ |
+| WASM plugin execution | 4 | ✅ |
+| Rate Limiting (library only) | 7 | Experimental |
 | Configuration | 2 | ✅ |
 | Domain Events | 18 | ✅ |
 | DTOs & Validation | 32 | ✅ |
@@ -1029,8 +1060,8 @@ open tarpaulin-report.html
 
 - [Benchmark Results](deployment/kubernetes/BENCHMARK.md) - gRPC vs HTTP comparison
 - [Kubernetes Deployment](deployment/kubernetes/README.md) - K8s deployment guide
-- [Plugin Development](docs/plugins.md) - Creating WASM plugins
-- [API Reference](docs/api.md) - Complete API documentation
+- [README claims ledger](docs/readme-claims.yaml) - every claim, where it is wired and which test proves it
+- Swagger UI at `/swagger-ui` (monolithic mode) - API reference
 
 ---
 
@@ -1184,12 +1215,12 @@ open tarpaulin-report.html
 
 - **Zero-Cost Abstractions**: Rust's compile-time guarantees with no runtime overhead
 - **Type-Safe gRPC**: Protocol Buffers with compile-time verification
-- **WASM Plugin Sandboxing**: Secure, isolated plugin execution
+- **WASM Plugin Sandboxing**: no imports, per-call fuel and memory cap (server integration **Experimental**)
 - **Memory Safety**: No garbage collection, predictable performance
 - **Async-First**: Tokio-based async runtime for high concurrency
-- **Comprehensive Resilience**: Built-in patterns for production reliability
-- **Multi-Database Support**: MySQL and PostgreSQL via SQLx
-- **Production-Ready Security**: JWT, Argon2, RBAC, mTLS
+- **Resilience between tiers**: circuit breaker + retry (exponential backoff, transient errors only) + timeout on every repository-tier call, tuned under `[resilience]`
+- **Database**: MySQL via SQLx (PostgreSQL **Experimental**: not implemented)
+- **Security**: JWT, Argon2, RBAC (mTLS **Experimental**: not enabled at startup)
 - **Cloud-Native**: Kubernetes manifests with HPA, PDB, Network Policies
 - **Transparent Caching**: Redis cache-aside with automatic invalidation
 - **Background Jobs**: Priority queues, workers, scheduling, DLQ
@@ -1201,11 +1232,11 @@ open tarpaulin-report.html
 
 - **Clean Architecture**: Strict layer separation with dependency inversion
 - **Repository Pattern**: Abstract data access with trait-based interfaces
-- **CQRS-Ready**: Separated command/query DTOs
-- **Domain Events**: Event-driven communication between bounded contexts
-- **Circuit Breaker**: Fail-fast with automatic recovery
-- **Rate Limiting**: Token bucket algorithm with governor
-- **Plugin Architecture**: WASM-based extensibility
+- **CQRS-Ready** (Experimental): only request/response DTOs today, no command/query split
+- **Domain Events** (Experimental): event types exist, nothing publishes or handles them yet
+- **Circuit Breaker**: Fail-fast with half-open recovery on remote repository calls
+- **Rate Limiting** (Experimental): governor token bucket in `arcana-resilience`, not applied to any request path
+- **Plugin Architecture**: Wasmtime runtime (server integration Experimental)
 - **Dual Protocol**: REST for external, gRPC for internal
 
 ---
@@ -1232,13 +1263,13 @@ open tarpaulin-report.html
 
 ## License
 
-MIT License - see [LICENSE](LICENSE) file for details.
+MIT (declared in `Cargo.toml`; a `LICENSE` file is not in the repository yet).
 
 ---
 
 <div align="center">
 
-**[Documentation](docs/)** | **[Issues](https://github.com/jrjohn/arcana-cloud-rust/issues)** | **[Contributing](CONTRIBUTING.md)**
+**[Documentation](docs/)** | **[Issues](https://github.com/jrjohn/arcana-cloud-rust/issues)**
 
 Built with Rust for performance, safety, and reliability.
 

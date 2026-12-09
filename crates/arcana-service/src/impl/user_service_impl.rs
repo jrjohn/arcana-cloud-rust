@@ -9,7 +9,7 @@ use crate::user_service::UserService;
 use arcana_core::{ArcanaError, ArcanaResult, PageRequest, UserId, ValidateExt};
 use arcana_core::{Email, User};
 use arcana_repository::UserRepository;
-use arcana_security::{PasswordHasher, PasswordHasherInterface};
+use arcana_security::PasswordHasherInterface;
 use async_trait::async_trait;
 use shaku::Component;
 use std::sync::Arc;
@@ -23,206 +23,6 @@ fn conflict_username_msg(username: &str) -> String {
 /// Creates a conflict message for duplicate email.
 fn conflict_email_msg(email: &str) -> String {
     format!("Email '{email}' already exists")
-}
-
-/// Generic user service implementation (non-DI).
-pub struct UserServiceImpl<R: UserRepository> {
-    user_repository: Arc<R>,
-    password_hasher: Arc<PasswordHasher>,
-}
-
-impl<R: UserRepository> UserServiceImpl<R> {
-    /// Creates a new user service.
-    pub fn new(user_repository: Arc<R>, password_hasher: Arc<PasswordHasher>) -> Self {
-        Self {
-            user_repository,
-            password_hasher,
-        }
-    }
-}
-
-#[async_trait]
-impl<R: UserRepository + 'static> UserService for UserServiceImpl<R> {
-    async fn create_user(&self, request: CreateUserRequest) -> ArcanaResult<UserResponse> {
-        debug!("Creating user: {}", request.username);
-
-        // Validate request
-        request.validate_request()?;
-
-        // Check for existing username
-        if self.user_repository.exists_by_username(&request.username).await? {
-            return Err(ArcanaError::conflict(
-                conflict_username_msg(&request.username),
-            ));
-        }
-
-        // Check for existing email
-        if self.user_repository.exists_by_email(&request.email).await? {
-            return Err(ArcanaError::conflict(
-                conflict_email_msg(&request.email),
-            ));
-        }
-
-        // Parse and validate email
-        let email = Email::new(&request.email)
-            .map_err(|e| ArcanaError::Validation(e.to_string()))?;
-
-        // Hash password
-        let password_hash = self.password_hasher.hash(&request.password)?;
-
-        // Create user entity
-        let user = User::new(
-            request.username,
-            email,
-            password_hash,
-            request.first_name,
-            request.last_name,
-        );
-
-        // Save user
-        let saved_user = self.user_repository.save(&user).await?;
-
-        info!("User created: {}", saved_user.id);
-        Ok(UserResponse::from(saved_user))
-    }
-
-    async fn get_user(&self, id: UserId) -> ArcanaResult<UserResponse> {
-        debug!("Getting user: {}", id);
-
-        let user = self
-            .user_repository
-            .find_by_id(id)
-            .await?
-            .ok_or_else(|| ArcanaError::not_found("User", id))?;
-
-        Ok(UserResponse::from(user))
-    }
-
-    async fn get_user_by_username(&self, username: &str) -> ArcanaResult<UserResponse> {
-        debug!("Getting user by username: {}", username);
-
-        let user = self
-            .user_repository
-            .find_by_username(username)
-            .await?
-            .ok_or_else(|| ArcanaError::not_found("User", username))?;
-
-        Ok(UserResponse::from(user))
-    }
-
-    async fn list_users(&self, page: PageRequest) -> ArcanaResult<UserListResponse> {
-        debug!("Listing users, page: {}, size: {}", page.page, page.size);
-
-        let users = self.user_repository.find_all(page).await?;
-        Ok(UserListResponse::from(users))
-    }
-
-    async fn update_user(&self, id: UserId, request: UpdateUserRequest) -> ArcanaResult<UserResponse> {
-        debug!("Updating user: {}", id);
-
-        request.validate_request()?;
-
-        let mut user = self
-            .user_repository
-            .find_by_id(id)
-            .await?
-            .ok_or_else(|| ArcanaError::not_found("User", id))?;
-
-        user.update_profile(request.first_name, request.last_name, request.avatar_url);
-
-        let updated_user = self.user_repository.update(&user).await?;
-
-        info!("User updated: {}", id);
-        Ok(UserResponse::from(updated_user))
-    }
-
-    async fn update_user_role(&self, id: UserId, request: UpdateUserRoleRequest) -> ArcanaResult<UserResponse> {
-        debug!("Updating user role: {} -> {:?}", id, request.role);
-
-        let mut user = self
-            .user_repository
-            .find_by_id(id)
-            .await?
-            .ok_or_else(|| ArcanaError::not_found("User", id))?;
-
-        user.change_role(request.role);
-
-        let updated_user = self.user_repository.update(&user).await?;
-
-        info!("User role updated: {} -> {:?}", id, request.role);
-        Ok(UserResponse::from(updated_user))
-    }
-
-    async fn update_user_status(&self, id: UserId, request: UpdateUserStatusRequest) -> ArcanaResult<UserResponse> {
-        debug!("Updating user status: {} -> {:?}", id, request.status);
-
-        let mut user = self
-            .user_repository
-            .find_by_id(id)
-            .await?
-            .ok_or_else(|| ArcanaError::not_found("User", id))?;
-
-        user.status = request.status;
-        user.updated_at = chrono::Utc::now();
-
-        let updated_user = self.user_repository.update(&user).await?;
-
-        info!("User status updated: {} -> {:?}", id, request.status);
-        Ok(UserResponse::from(updated_user))
-    }
-
-    async fn change_password(&self, id: UserId, request: ChangePasswordRequest) -> ArcanaResult<()> {
-        debug!("Changing password for user: {}", id);
-
-        request.validate_request()?;
-
-        let mut user = self
-            .user_repository
-            .find_by_id(id)
-            .await?
-            .ok_or_else(|| ArcanaError::not_found("User", id))?;
-
-        // Verify current password
-        if !self.password_hasher.verify(&request.current_password, &user.password_hash)? {
-            return Err(ArcanaError::InvalidCredentials);
-        }
-
-        // Hash new password
-        let new_hash = self.password_hasher.hash(&request.new_password)?;
-        user.update_password(new_hash);
-
-        self.user_repository.update(&user).await?;
-
-        info!("Password changed for user: {}", id);
-        Ok(())
-    }
-
-    async fn delete_user(&self, id: UserId) -> ArcanaResult<()> {
-        debug!("Deleting user: {}", id);
-
-        let deleted = self.user_repository.delete(id).await?;
-
-        if !deleted {
-            return Err(ArcanaError::not_found("User", id));
-        }
-
-        info!("User deleted: {}", id);
-        Ok(())
-    }
-
-    async fn username_exists(&self, username: &str) -> ArcanaResult<bool> {
-        self.user_repository.exists_by_username(username).await
-    }
-
-    async fn email_exists(&self, email: &str) -> ArcanaResult<bool> {
-        self.user_repository.exists_by_email(email).await
-    }
-}
-
-impl<R: UserRepository> std::fmt::Debug for UserServiceImpl<R> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("UserServiceImpl").finish_non_exhaustive()
-    }
 }
 
 /// Concrete user service component for Shaku DI.
@@ -498,6 +298,7 @@ impl std::fmt::Debug for UserServiceComponent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use arcana_security::PasswordHasher;
     use arcana_core::Page;
     use arcana_core::{Email, User, UserRole, UserStatus};
     use async_trait::async_trait;
@@ -628,11 +429,13 @@ mod tests {
         )
     }
 
-    fn create_user_service(repo: MockUserRepository) -> UserServiceImpl<MockUserRepository> {
-        UserServiceImpl::new(
-            Arc::new(repo),
-            Arc::new(PasswordHasher::new()),
-        )
+    /// Builds the same component DI wires in production, with the cache disabled.
+    fn create_user_service(repo: MockUserRepository) -> UserServiceComponent {
+        UserServiceComponent {
+            user_repository: Arc::new(repo),
+            password_hasher: Arc::new(PasswordHasher::new()),
+            cache: Arc::new(crate::cache::RedisCacheService::disabled()),
+        }
     }
 
     #[tokio::test]
