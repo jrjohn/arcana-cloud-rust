@@ -1,4 +1,5 @@
-//! Integration tests for MySqlUserRepository.
+//! Integration tests for the production repository path:
+//! `UserRepositoryImpl` → `MySqlUserDaoImpl` → MySQL (the same chain DI wires).
 //!
 //! These tests run against a real MySQL database using testcontainers.
 //! Requires Docker to be available on the system.
@@ -6,9 +7,15 @@
 mod common;
 
 use arcana_core::{Email, PageRequest, User, UserId, UserRole, UserStatus};
-use arcana_repository::{MySqlUserRepository, UserRepository};
+use arcana_repository::{DatabasePoolInterface, MySqlUserDaoImpl, UserRepository, UserRepositoryImpl};
 use common::TestDatabase;
 use std::sync::Arc;
+
+/// Builds the repository exactly as `MonolithicModule` / `RepositoryModule` do.
+fn production_repository(db: &TestDatabase) -> UserRepositoryImpl {
+    let pool: Arc<dyn DatabasePoolInterface> = db.pool();
+    UserRepositoryImpl::new(Arc::new(MySqlUserDaoImpl::new(pool)))
+}
 
 fn create_test_user(username: &str, email: &str) -> User {
     let mut user = User::new(
@@ -25,7 +32,7 @@ fn create_test_user(username: &str, email: &str) -> User {
 #[tokio::test]
 async fn test_save_and_find_by_id() {
     let db = TestDatabase::new().await;
-    let repo = MySqlUserRepository::new(db.pool());
+    let repo = production_repository(&db);
 
     let user = create_test_user("testuser", "test@example.com");
     let user_id = user.id;
@@ -49,7 +56,7 @@ async fn test_save_and_find_by_id() {
 #[tokio::test]
 async fn test_find_by_id_not_found() {
     let db = TestDatabase::new().await;
-    let repo = MySqlUserRepository::new(db.pool());
+    let repo = production_repository(&db);
 
     let result = repo
         .find_by_id(UserId::new())
@@ -62,7 +69,7 @@ async fn test_find_by_id_not_found() {
 #[tokio::test]
 async fn test_find_by_username() {
     let db = TestDatabase::new().await;
-    let repo = MySqlUserRepository::new(db.pool());
+    let repo = production_repository(&db);
 
     let user = create_test_user("findme", "findme@example.com");
     repo.save(&user).await.expect("Failed to save user");
@@ -80,7 +87,7 @@ async fn test_find_by_username() {
 #[tokio::test]
 async fn test_find_by_username_not_found() {
     let db = TestDatabase::new().await;
-    let repo = MySqlUserRepository::new(db.pool());
+    let repo = production_repository(&db);
 
     let result = repo
         .find_by_username("nonexistent")
@@ -93,7 +100,7 @@ async fn test_find_by_username_not_found() {
 #[tokio::test]
 async fn test_find_by_email() {
     let db = TestDatabase::new().await;
-    let repo = MySqlUserRepository::new(db.pool());
+    let repo = production_repository(&db);
 
     let user = create_test_user("emailuser", "email@example.com");
     repo.save(&user).await.expect("Failed to save user");
@@ -110,7 +117,7 @@ async fn test_find_by_email() {
 #[tokio::test]
 async fn test_find_by_email_case_insensitive() {
     let db = TestDatabase::new().await;
-    let repo = MySqlUserRepository::new(db.pool());
+    let repo = production_repository(&db);
 
     let user = create_test_user("caseuser", "CaseSensitive@Example.COM");
     repo.save(&user).await.expect("Failed to save user");
@@ -127,7 +134,7 @@ async fn test_find_by_email_case_insensitive() {
 #[tokio::test]
 async fn test_find_by_username_or_email_with_username() {
     let db = TestDatabase::new().await;
-    let repo = MySqlUserRepository::new(db.pool());
+    let repo = production_repository(&db);
 
     let user = create_test_user("dualuser", "dual@example.com");
     repo.save(&user).await.expect("Failed to save user");
@@ -144,7 +151,7 @@ async fn test_find_by_username_or_email_with_username() {
 #[tokio::test]
 async fn test_find_by_username_or_email_with_email() {
     let db = TestDatabase::new().await;
-    let repo = MySqlUserRepository::new(db.pool());
+    let repo = production_repository(&db);
 
     let user = create_test_user("dualuser2", "dual2@example.com");
     repo.save(&user).await.expect("Failed to save user");
@@ -161,7 +168,7 @@ async fn test_find_by_username_or_email_with_email() {
 #[tokio::test]
 async fn test_exists_by_username() {
     let db = TestDatabase::new().await;
-    let repo = MySqlUserRepository::new(db.pool());
+    let repo = production_repository(&db);
 
     let user = create_test_user("existsuser", "exists@example.com");
     repo.save(&user).await.expect("Failed to save user");
@@ -173,7 +180,7 @@ async fn test_exists_by_username() {
 #[tokio::test]
 async fn test_exists_by_email() {
     let db = TestDatabase::new().await;
-    let repo = MySqlUserRepository::new(db.pool());
+    let repo = production_repository(&db);
 
     let user = create_test_user("existsemail", "existsemail@example.com");
     repo.save(&user).await.expect("Failed to save user");
@@ -186,7 +193,7 @@ async fn test_exists_by_email() {
 #[tokio::test]
 async fn test_find_all_empty() {
     let db = TestDatabase::new().await;
-    let repo = MySqlUserRepository::new(db.pool());
+    let repo = production_repository(&db);
 
     let page = repo
         .find_all(PageRequest::new(0, 10))
@@ -200,7 +207,7 @@ async fn test_find_all_empty() {
 #[tokio::test]
 async fn test_find_all_with_users() {
     let db = TestDatabase::new().await;
-    let repo = MySqlUserRepository::new(db.pool());
+    let repo = production_repository(&db);
 
     for i in 1..=5 {
         let user = create_test_user(&format!("user{}", i), &format!("user{}@example.com", i));
@@ -219,7 +226,7 @@ async fn test_find_all_with_users() {
 #[tokio::test]
 async fn test_find_all_with_pagination() {
     let db = TestDatabase::new().await;
-    let repo = MySqlUserRepository::new(db.pool());
+    let repo = production_repository(&db);
 
     for i in 1..=10 {
         let user = create_test_user(&format!("pageuser{}", i), &format!("pageuser{}@example.com", i));
@@ -253,7 +260,7 @@ async fn test_find_all_with_pagination() {
 #[tokio::test]
 async fn test_find_by_role() {
     let db = TestDatabase::new().await;
-    let repo = MySqlUserRepository::new(db.pool());
+    let repo = production_repository(&db);
 
     let mut admin1 = create_test_user("admin1", "admin1@example.com");
     admin1.change_role(UserRole::Admin);
@@ -286,7 +293,7 @@ async fn test_find_by_role() {
 #[tokio::test]
 async fn test_update_user() {
     let db = TestDatabase::new().await;
-    let repo = MySqlUserRepository::new(db.pool());
+    let repo = production_repository(&db);
 
     let mut user = create_test_user("updateme", "updateme@example.com");
     let user_id = user.id;
@@ -311,7 +318,7 @@ async fn test_update_user() {
 #[tokio::test]
 async fn test_update_user_role() {
     let db = TestDatabase::new().await;
-    let repo = MySqlUserRepository::new(db.pool());
+    let repo = production_repository(&db);
 
     let mut user = create_test_user("rolechange", "rolechange@example.com");
     let user_id = user.id;
@@ -332,7 +339,7 @@ async fn test_update_user_role() {
 #[tokio::test]
 async fn test_update_user_status() {
     let db = TestDatabase::new().await;
-    let repo = MySqlUserRepository::new(db.pool());
+    let repo = production_repository(&db);
 
     let mut user = create_test_user("statuschange", "statuschange@example.com");
     let user_id = user.id;
@@ -353,7 +360,7 @@ async fn test_update_user_status() {
 #[tokio::test]
 async fn test_delete_user() {
     let db = TestDatabase::new().await;
-    let repo = MySqlUserRepository::new(db.pool());
+    let repo = production_repository(&db);
 
     let user = create_test_user("deleteme", "deleteme@example.com");
     let user_id = user.id;
@@ -371,7 +378,7 @@ async fn test_delete_user() {
 #[tokio::test]
 async fn test_delete_nonexistent_user() {
     let db = TestDatabase::new().await;
-    let repo = MySqlUserRepository::new(db.pool());
+    let repo = production_repository(&db);
 
     let deleted = repo.delete(UserId::new()).await.expect("Query failed");
     assert!(!deleted);
@@ -380,7 +387,7 @@ async fn test_delete_nonexistent_user() {
 #[tokio::test]
 async fn test_count_users() {
     let db = TestDatabase::new().await;
-    let repo = MySqlUserRepository::new(db.pool());
+    let repo = production_repository(&db);
 
     assert_eq!(repo.count().await.expect("Query failed"), 0);
 
@@ -395,7 +402,7 @@ async fn test_count_users() {
 #[tokio::test]
 async fn test_count_by_role() {
     let db = TestDatabase::new().await;
-    let repo = MySqlUserRepository::new(db.pool());
+    let repo = production_repository(&db);
 
     let mut admin = create_test_user("countadmin", "countadmin@example.com");
     admin.change_role(UserRole::Admin);
@@ -415,7 +422,7 @@ async fn test_count_by_role() {
 #[tokio::test]
 async fn test_deleted_users_excluded_from_queries() {
     let db = TestDatabase::new().await;
-    let repo = MySqlUserRepository::new(db.pool());
+    let repo = production_repository(&db);
 
     let user = create_test_user("todelete", "todelete@example.com");
     let user_id = user.id;
@@ -444,7 +451,8 @@ async fn test_concurrent_saves() {
         .map(|i| {
             let pool = Arc::clone(&pool);
             tokio::spawn(async move {
-                let repo = MySqlUserRepository::new(pool);
+                let pool: Arc<dyn DatabasePoolInterface> = pool;
+                let repo = UserRepositoryImpl::new(Arc::new(MySqlUserDaoImpl::new(pool)));
                 let user = create_test_user(
                     &format!("concurrent{}", i),
                     &format!("concurrent{}@example.com", i),
@@ -458,6 +466,6 @@ async fn test_concurrent_saves() {
         handle.await.expect("Task panicked");
     }
 
-    let repo = MySqlUserRepository::new(db.pool());
+    let repo = production_repository(&db);
     assert_eq!(repo.count().await.expect("Query failed"), 5);
 }

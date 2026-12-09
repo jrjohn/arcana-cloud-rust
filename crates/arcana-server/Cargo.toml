@@ -41,7 +41,10 @@ metrics.workspace = true
 metrics-exporter-prometheus.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time"] }
+arcana-proto.workspace = true
+async-trait.workspace = true
+tonic.workspace = true
 criterion.workspace = true
 
 [[bench]]

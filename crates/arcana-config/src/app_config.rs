@@ -45,6 +45,57 @@ pub struct AppConfig {
     /// Observability configuration.
     #[serde(default)]
     pub observability: ObservabilityConfig,
+
+    /// Resilience applied to calls between tiers (circuit breaker, retry, timeout).
+    #[serde(default)]
+    pub resilience: ResilienceConfig,
+}
+
+/// Resilience settings for outbound calls to other tiers (e.g. the service
+/// tier calling the repository tier over gRPC).
+///
+/// Every remote call runs as: circuit breaker → retry with exponential backoff
+/// (retryable errors only) → timeout per attempt.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ResilienceConfig {
+    /// Upper bound for a single attempt, in milliseconds.
+    pub attempt_timeout_ms: u64,
+    /// Total attempts per call (1 = no retry).
+    pub max_attempts: u32,
+    /// Delay before the first retry, in milliseconds.
+    pub initial_backoff_ms: u64,
+    /// Upper bound for the backoff delay, in milliseconds.
+    pub max_backoff_ms: u64,
+    /// Backoff growth factor between retries.
+    pub backoff_multiplier: f64,
+    /// Add +/-25% jitter to backoff delays.
+    pub jitter: bool,
+    /// Consecutive failed calls that open the circuit.
+    pub failure_threshold: u64,
+    /// Successful half-open calls needed to close the circuit again.
+    pub success_threshold: u64,
+    /// How long the circuit stays open before allowing a half-open probe, in milliseconds.
+    pub open_duration_ms: u64,
+    /// Calls allowed through while half-open.
+    pub half_open_requests: u64,
+}
+
+impl Default for ResilienceConfig {
+    fn default() -> Self {
+        Self {
+            attempt_timeout_ms: 5_000,
+            max_attempts: 3,
+            initial_backoff_ms: 100,
+            max_backoff_ms: 2_000,
+            backoff_multiplier: 2.0,
+            jitter: true,
+            failure_threshold: 5,
+            success_threshold: 2,
+            open_duration_ms: 30_000,
+            half_open_requests: 2,
+        }
+    }
 }
 
 

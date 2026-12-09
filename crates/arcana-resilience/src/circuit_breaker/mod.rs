@@ -125,6 +125,50 @@ impl CircuitBreaker {
     }
 
     /// Checks if a request should be allowed.
+    /// Like [`call`](Self::call), but only errors for which `counts_as_failure`
+    /// returns `true` move the breaker towards open.
+    ///
+    /// Errors that say nothing about the health of the downstream (a `NotFound`,
+    /// a validation error) pass through without being counted, so a stream of
+    /// legitimate "no such user" answers never trips the breaker. In the
+    /// half-open state such an answer still proves the downstream is reachable
+    /// and counts as a success.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CircuitBreakerError::Open`] without calling `f` while the
+    /// breaker is open, or [`CircuitBreakerError::Failure`] wrapping the error
+    /// `f` returned.
+    pub async fn call_when<F, Fut, T, E, P>(
+        &self,
+        counts_as_failure: P,
+        f: F,
+    ) -> Result<T, CircuitBreakerError<E>>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<T, E>>,
+        P: FnOnce(&E) -> bool,
+    {
+        if !self.allow_request().await {
+            return Err(CircuitBreakerError::Open(self.name.clone()));
+        }
+
+        match f().await {
+            Ok(result) => {
+                self.record_success();
+                Ok(result)
+            }
+            Err(e) => {
+                if counts_as_failure(&e) {
+                    self.record_failure().await;
+                } else {
+                    self.record_success();
+                }
+                Err(CircuitBreakerError::Failure(e))
+            }
+        }
+    }
+
     async fn allow_request(&self) -> bool {
         let state = self.state();
 

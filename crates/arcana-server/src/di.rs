@@ -5,9 +5,10 @@
 //! - `DistributedServiceModule`: Service layer with remote repository via gRPC
 //! - `RepositoryModule`: Repository layer only (for distributed deployments)
 
-use arcana_config::{DatabaseConfig, RedisConfig, SecurityConfig, SecurityConfigInterface};
+use arcana_config::{DatabaseConfig, RedisConfig, ResilienceConfig, SecurityConfig, SecurityConfigInterface};
+use arcana_resilience::{ResilienceExecutor, ResilienceSettings};
 use arcana_core::{module, ArcanaResult, HasComponent};
-use arcana_repository::remote::RemoteUserRepository;
+use arcana_repository::remote::{RemoteUserRepository, REMOTE_REPOSITORY_SERVICE};
 use arcana_repository::{
     DatabasePool, DatabasePoolInterface,
     MySqlUserDaoImpl,
@@ -188,9 +189,14 @@ pub async fn build_distributed_service_module(
     repository_url: &str,
     redis_config: &RedisConfig,
     security_config: SecurityConfig,
+    resilience_config: &ResilienceConfig,
 ) -> ArcanaResult<Arc<DistributedServiceModule>> {
     // Create remote repository client (async operation)
     let remote_repo = RemoteUserRepository::connect(repository_url).await?;
+
+    // Every call to the repository tier goes through circuit breaker + retry + timeout.
+    let resilience =
+        ResilienceExecutor::new(REMOTE_REPOSITORY_SERVICE, ResilienceSettings::from(resilience_config));
 
     // Create Redis cache pool (if enabled)
     let cache_pool = if redis_config.enabled {
@@ -238,6 +244,7 @@ pub async fn build_distributed_service_module(
         .with_component_parameters::<RemoteUserRepository>(
             arcana_repository::remote::RemoteUserRepositoryParameters {
                 client: remote_repo.client().clone(),
+                resilience,
             },
         )
         .build();

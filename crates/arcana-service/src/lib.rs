@@ -11,7 +11,7 @@
 //!   auth_service.rs          ← AuthService trait
 //!   impl/
 //!     mod.rs                 ← pub use declarations
-//!     user_service_impl.rs   ← UserServiceImpl + UserServiceComponent
+//!     user_service_impl.rs   ← UserServiceComponent
 //!     auth_service_impl.rs   ← AuthServiceImpl + AuthServiceComponent
 //! ```
 
@@ -26,4 +26,4 @@ pub use cache::*;
 pub use dto::*;
 pub use user_service::*;
 pub use auth_service::*;
-pub use r#impl::{UserServiceComponent, UserServiceImpl, AuthServiceComponent, AuthServiceImpl};
+pub use r#impl::{UserServiceComponent, AuthServiceComponent, AuthServiceImpl};

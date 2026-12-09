@@ -2,9 +2,8 @@
 //!
 //! This service exposes the repository layer via gRPC for distributed deployments.
 
-use arcana_proto::{common, repository, user as user_proto};
-use arcana_core::{Page, PageRequest, UserId};
-use arcana_core::{Email, User, UserRole, UserStatus};
+use arcana_proto::{convert, repository};
+use arcana_core::{PageRequest, UserId};
 use crate::UserRepository;
 use std::sync::Arc;
 use tonic::{Request, Response, Status};
@@ -40,7 +39,7 @@ impl repository::repository_service_server::RepositoryService for RepositoryGrpc
             .map_err(to_status)?;
 
         Ok(Response::new(repository::UserResult {
-            user: user.map(|u| to_proto_user_data(&u)),
+            user: user.map(|u| convert::user_to_data(&u)),
         }))
     }
 
@@ -58,7 +57,7 @@ impl repository::repository_service_server::RepositoryService for RepositoryGrpc
             .map_err(to_status)?;
 
         Ok(Response::new(repository::UserResult {
-            user: user.map(|u| to_proto_user_data(&u)),
+            user: user.map(|u| convert::user_to_data(&u)),
         }))
     }
 
@@ -76,7 +75,7 @@ impl repository::repository_service_server::RepositoryService for RepositoryGrpc
             .map_err(to_status)?;
 
         Ok(Response::new(repository::UserResult {
-            user: user.map(|u| to_proto_user_data(&u)),
+            user: user.map(|u| convert::user_to_data(&u)),
         }))
     }
 
@@ -94,7 +93,7 @@ impl repository::repository_service_server::RepositoryService for RepositoryGrpc
             .map_err(to_status)?;
 
         Ok(Response::new(repository::UserResult {
-            user: user.map(|u| to_proto_user_data(&u)),
+            user: user.map(|u| convert::user_to_data(&u)),
         }))
     }
 
@@ -148,7 +147,7 @@ impl repository::repository_service_server::RepositoryService for RepositoryGrpc
             .await
             .map_err(to_status)?;
 
-        Ok(Response::new(to_proto_user_list_result(&page)))
+        Ok(Response::new(convert::user_page_to_result(&page)))
     }
 
     async fn find_users_by_role(
@@ -158,7 +157,7 @@ impl repository::repository_service_server::RepositoryService for RepositoryGrpc
         let req = request.into_inner();
         debug!("gRPC FindUsersByRole");
 
-        let role = from_proto_role(user_proto::UserRole::try_from(req.role).unwrap_or(user_proto::UserRole::User));
+        let role = convert::role_from_i32(req.role);
         let page_request = req.page.map_or_else(
             PageRequest::default,
             |p| PageRequest::new(usize::try_from(p.page).unwrap_or(0), usize::try_from(p.size).unwrap_or(0)),
@@ -170,7 +169,7 @@ impl repository::repository_service_server::RepositoryService for RepositoryGrpc
             .await
             .map_err(to_status)?;
 
-        Ok(Response::new(to_proto_user_list_result(&page)))
+        Ok(Response::new(convert::user_page_to_result(&page)))
     }
 
     async fn save_user(
@@ -181,7 +180,7 @@ impl repository::repository_service_server::RepositoryService for RepositoryGrpc
         debug!("gRPC SaveUser");
 
         let user_data = req.user.ok_or_else(|| Status::invalid_argument("User is required"))?;
-        let user = from_proto_user_data(&user_data);
+        let user = convert::user_from_data(&user_data);
 
         let saved = self
             .user_repository
@@ -190,7 +189,7 @@ impl repository::repository_service_server::RepositoryService for RepositoryGrpc
             .map_err(to_status)?;
 
         Ok(Response::new(repository::UserResult {
-            user: Some(to_proto_user_data(&saved)),
+            user: Some(convert::user_to_data(&saved)),
         }))
     }
 
@@ -202,7 +201,7 @@ impl repository::repository_service_server::RepositoryService for RepositoryGrpc
         debug!("gRPC UpdateUser");
 
         let user_data = req.user.ok_or_else(|| Status::invalid_argument("User is required"))?;
-        let user = from_proto_user_data(&user_data);
+        let user = convert::user_from_data(&user_data);
 
         let updated = self
             .user_repository
@@ -211,7 +210,7 @@ impl repository::repository_service_server::RepositoryService for RepositoryGrpc
             .map_err(to_status)?;
 
         Ok(Response::new(repository::UserResult {
-            user: Some(to_proto_user_data(&updated)),
+            user: Some(convert::user_to_data(&updated)),
         }))
     }
 
@@ -255,7 +254,7 @@ impl repository::repository_service_server::RepositoryService for RepositoryGrpc
         let req = request.into_inner();
         debug!("gRPC CountUsersByRole");
 
-        let role = from_proto_role(user_proto::UserRole::try_from(req.role).unwrap_or(user_proto::UserRole::User));
+        let role = convert::role_from_i32(req.role);
 
         let count = self
             .user_repository
@@ -275,137 +274,11 @@ fn parse_user_id(id: &str) -> Result<UserId, Status> {
         .map_err(|e| Status::invalid_argument(format!("Invalid user ID: {e}")))
 }
 
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "used as `map_err(to_status)`, which hands over the error by value"
+)]
 fn to_status(err: arcana_core::ArcanaError) -> Status {
-    use arcana_core::ArcanaError;
-
     error!("gRPC repository error: {:?}", err);
-
-    match err {
-        ArcanaError::NotFound { .. } => Status::not_found(err.to_string()),
-        ArcanaError::Validation(msg) => Status::invalid_argument(msg),
-        ArcanaError::Conflict(msg) => Status::already_exists(msg),
-        ArcanaError::Database(msg) => Status::internal(msg),
-        _ => Status::internal(err.to_string()),
-    }
-}
-
-fn to_proto_user_data(user: &User) -> repository::UserData {
-    repository::UserData {
-        id: user.id.to_string(),
-        username: user.username.clone(),
-        email: user.email.as_str().to_string(),
-        password_hash: user.password_hash.clone(),
-        first_name: user.first_name.clone(),
-        last_name: user.last_name.clone(),
-        role: to_proto_role(user.role) as i32,
-        status: to_proto_status(user.status) as i32,
-        email_verified: user.email_verified,
-        avatar_url: user.avatar_url.clone(),
-        last_login_at: user.last_login_at.map(|dt| common::Timestamp {
-            seconds: dt.timestamp(),
-            nanos: i32::try_from(dt.timestamp_subsec_nanos()).unwrap_or(i32::MAX),
-        }),
-        created_at: Some(common::Timestamp {
-            seconds: user.created_at.timestamp(),
-            nanos: i32::try_from(user.created_at.timestamp_subsec_nanos()).unwrap_or(i32::MAX),
-        }),
-        updated_at: Some(common::Timestamp {
-            seconds: user.updated_at.timestamp(),
-            nanos: i32::try_from(user.updated_at.timestamp_subsec_nanos()).unwrap_or(i32::MAX),
-        }),
-    }
-}
-
-fn from_proto_user_data(user: &repository::UserData) -> User {
-    let id = UserId::parse(&user.id).unwrap_or_else(|_| UserId::new());
-    let email = Email::new_unchecked(user.email.clone());
-    let role = from_proto_role(user_proto::UserRole::try_from(user.role).unwrap_or(user_proto::UserRole::User));
-    let status = from_proto_status(user_proto::UserStatus::try_from(user.status).unwrap_or(user_proto::UserStatus::Active));
-
-    let created_at = user
-        .created_at
-        .as_ref()
-        .and_then(|t| chrono::DateTime::from_timestamp(t.seconds, u32::try_from(t.nanos).ok()?))
-        .unwrap_or_else(chrono::Utc::now);
-
-    let updated_at = user
-        .updated_at
-        .as_ref()
-        .and_then(|t| chrono::DateTime::from_timestamp(t.seconds, u32::try_from(t.nanos).ok()?))
-        .unwrap_or_else(chrono::Utc::now);
-
-    let last_login_at = user
-        .last_login_at
-        .as_ref()
-        .and_then(|t| chrono::DateTime::from_timestamp(t.seconds, u32::try_from(t.nanos).ok()?));
-
-    User {
-        id,
-        username: user.username.clone(),
-        email,
-        password_hash: user.password_hash.clone(),
-        first_name: user.first_name.clone(),
-        last_name: user.last_name.clone(),
-        role,
-        status,
-        email_verified: user.email_verified,
-        avatar_url: user.avatar_url.clone(),
-        last_login_at,
-        created_at,
-        updated_at,
-    }
-}
-
-fn to_proto_user_list_result(page: &Page<User>) -> repository::UserListResult {
-    repository::UserListResult {
-        users: page.content.iter().map(to_proto_user_data).collect(),
-        page_info: Some(common::PageInfo {
-            page: i32::try_from(page.info.page).unwrap_or(i32::MAX),
-            size: i32::try_from(page.info.size).unwrap_or(i32::MAX),
-            total_elements: i64::try_from(page.info.total_elements).unwrap_or(i64::MAX),
-            total_pages: i64::try_from(page.info.total_pages).unwrap_or(i64::MAX),
-            first: page.info.first,
-            last: page.info.last,
-        }),
-    }
-}
-
-fn to_proto_role(role: UserRole) -> user_proto::UserRole {
-    match role {
-        UserRole::User => user_proto::UserRole::User,
-        UserRole::Moderator => user_proto::UserRole::Moderator,
-        UserRole::Admin => user_proto::UserRole::Admin,
-        UserRole::SuperAdmin => user_proto::UserRole::SuperAdmin,
-    }
-}
-
-fn from_proto_role(role: user_proto::UserRole) -> UserRole {
-    match role {
-        user_proto::UserRole::User | user_proto::UserRole::Unspecified => UserRole::User,
-        user_proto::UserRole::Moderator => UserRole::Moderator,
-        user_proto::UserRole::Admin => UserRole::Admin,
-        user_proto::UserRole::SuperAdmin => UserRole::SuperAdmin,
-    }
-}
-
-fn to_proto_status(status: UserStatus) -> user_proto::UserStatus {
-    match status {
-        UserStatus::PendingVerification => user_proto::UserStatus::PendingVerification,
-        UserStatus::Active => user_proto::UserStatus::Active,
-        UserStatus::Suspended => user_proto::UserStatus::Suspended,
-        UserStatus::Locked => user_proto::UserStatus::Locked,
-        UserStatus::Deleted => user_proto::UserStatus::Deleted,
-    }
-}
-
-fn from_proto_status(status: user_proto::UserStatus) -> UserStatus {
-    match status {
-        user_proto::UserStatus::Unspecified | user_proto::UserStatus::PendingVerification => {
-            UserStatus::PendingVerification
-        }
-        user_proto::UserStatus::Active => UserStatus::Active,
-        user_proto::UserStatus::Suspended => UserStatus::Suspended,
-        user_proto::UserStatus::Locked => UserStatus::Locked,
-        user_proto::UserStatus::Deleted => UserStatus::Deleted,
-    }
+    convert::error_to_status(&err)
 }

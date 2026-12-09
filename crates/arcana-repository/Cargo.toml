@@ -10,6 +10,7 @@ description = "Repository implementations for Arcana Cloud Rust using SQLx"
 arcana-core.workspace = true
 arcana-config.workspace = true
 arcana-proto.workspace = true
+arcana-resilience.workspace = true
 tonic.workspace = true
 sqlx.workspace = true
 async-trait.workspace = true
@@ -22,7 +23,7 @@ tokio = { workspace = true, features = ["sync"] }
 shaku.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time"] }
 testcontainers = { workspace = true }
 
 [lints]

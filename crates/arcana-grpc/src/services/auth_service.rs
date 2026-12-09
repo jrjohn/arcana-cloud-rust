@@ -1,6 +1,7 @@
 //! Authentication gRPC service implementation.
 
-use arcana_proto::{auth, common, user as user_proto};
+use arcana_proto::{auth, common};
+use arcana_proto::convert::{role_to_proto as to_proto_role};
 use arcana_service::dto::{LoginRequest, RefreshTokenRequest, RegisterRequest};
 use arcana_service::AuthService;
 use std::sync::Arc;
@@ -170,11 +171,3 @@ fn to_proto_auth_response(response: arcana_service::dto::AuthResponse) -> auth::
     }
 }
 
-fn to_proto_role(role: arcana_core::UserRole) -> user_proto::UserRole {
-    match role {
-        arcana_core::UserRole::User => user_proto::UserRole::User,
-        arcana_core::UserRole::Moderator => user_proto::UserRole::Moderator,
-        arcana_core::UserRole::Admin => user_proto::UserRole::Admin,
-        arcana_core::UserRole::SuperAdmin => user_proto::UserRole::SuperAdmin,
-    }
-}

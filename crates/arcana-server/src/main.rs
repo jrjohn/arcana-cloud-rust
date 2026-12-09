@@ -280,7 +280,13 @@ async fn run_service_layer_grpc(config: AppConfig) -> ArcanaResult<()> {
     info!("Connecting to repository layer at: {}", repository_url);
 
     // Build Shaku distributed service module
-    let module = build_distributed_service_module(repository_url, &config.redis, config.security.clone()).await?;
+    let module = build_distributed_service_module(
+        repository_url,
+        &config.redis,
+        config.security.clone(),
+        &config.resilience,
+    )
+    .await?;
 
     // Resolve services from module
     let user_service = module.user_service();
