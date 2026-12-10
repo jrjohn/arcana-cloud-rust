@@ -262,6 +262,11 @@ spec:
               value: "redis://redis:6379"
             - name: ARCANA_SECURITY__JWT_SECRET
               value: "ci-secret-key-minimum-32-characters-for-testing"
+            - name: GRPC_SHARED_SECRET  # inter-layer gRPC auth, generated per run by kind-smoke-test.sh
+              valueFrom:
+                secretKeyRef:
+                  name: arcana-grpc-auth
+                  key: GRPC_SHARED_SECRET
             - name: ARCANA_SECURITY__JWT_ISSUER
               value: "arcana-cloud"
             - name: ARCANA_SECURITY__JWT_AUDIENCE
@@ -369,6 +374,11 @@ spec:
               value: "redis://redis:6379"
             - name: ARCANA_SECURITY__JWT_SECRET
               value: "ci-secret-key-minimum-32-characters-for-testing"
+            - name: GRPC_SHARED_SECRET  # inter-layer gRPC auth, generated per run by kind-smoke-test.sh
+              valueFrom:
+                secretKeyRef:
+                  name: arcana-grpc-auth
+                  key: GRPC_SHARED_SECRET
             - name: ARCANA_SECURITY__JWT_ISSUER
               value: "arcana-cloud"
             - name: ARCANA_SECURITY__JWT_AUDIENCE
@@ -478,6 +488,11 @@ spec:
               value: "redis://redis:6379"
             - name: ARCANA_SECURITY__JWT_SECRET
               value: "ci-secret-key-minimum-32-characters-for-testing"
+            - name: GRPC_SHARED_SECRET  # inter-layer gRPC auth, generated per run by kind-smoke-test.sh
+              valueFrom:
+                secretKeyRef:
+                  name: arcana-grpc-auth
+                  key: GRPC_SHARED_SECRET
             - name: ARCANA_SECURITY__JWT_ISSUER
               value: "arcana-cloud"
             - name: ARCANA_SECURITY__JWT_AUDIENCE

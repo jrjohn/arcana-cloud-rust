@@ -10,12 +10,13 @@ use arcana_service::dto::{
 use arcana_service::UserService;
 use async_trait::async_trait;
 use std::sync::Arc;
-use tonic::transport::Channel;
+use arcana_proto::internal_auth::{AuthenticatedChannel, InternalAuth};
+use tonic::transport::{Channel, Endpoint};
 use tracing::debug;
 
 /// Remote user service client that communicates via gRPC.
 pub struct RemoteUserServiceClient {
-    client: user::user_service_client::UserServiceClient<Channel>,
+    client: user::user_service_client::UserServiceClient<AuthenticatedChannel>,
 }
 
 impl RemoteUserServiceClient {
@@ -25,19 +26,21 @@ impl RemoteUserServiceClient {
     ///
     /// Returns `ArcanaError::Internal` if the gRPC channel to `addr` cannot be established
     /// (invalid URI or connection failure).
-    pub async fn connect(addr: &str) -> ArcanaResult<Self> {
-        let client = user::user_service_client::UserServiceClient::connect(addr.to_string())
+    pub async fn connect(addr: &str, auth: &InternalAuth) -> ArcanaResult<Self> {
+        let channel = Endpoint::try_from(addr.to_string())
+            .map_err(|e| ArcanaError::Internal(format!("Failed to connect to user service: {e}")))?
+            .connect()
             .await
             .map_err(|e| ArcanaError::Internal(format!("Failed to connect to user service: {e}")))?;
 
-        Ok(Self { client })
+        Ok(Self::from_channel(channel, auth))
     }
 
-    /// Creates from an existing channel.
+    /// Creates from an existing channel; every call carries the inter-layer secret.
     #[must_use]
-    pub fn from_channel(channel: Channel) -> Self {
+    pub fn from_channel(channel: Channel, auth: &InternalAuth) -> Self {
         Self {
-            client: user::user_service_client::UserServiceClient::new(channel),
+            client: user::user_service_client::UserServiceClient::with_interceptor(channel, auth.client_interceptor()),
         }
     }
 }
@@ -255,8 +258,11 @@ impl UserService for RemoteUserServiceClient {
 /// # Errors
 ///
 /// Returns `ArcanaError::Internal` if the gRPC channel to `addr` cannot be established.
-pub async fn create_remote_user_service(addr: &str) -> ArcanaResult<Arc<dyn UserService>> {
-    let client = RemoteUserServiceClient::connect(addr).await?;
+pub async fn create_remote_user_service(
+    addr: &str,
+    auth: &InternalAuth,
+) -> ArcanaResult<Arc<dyn UserService>> {
+    let client = RemoteUserServiceClient::connect(addr, auth).await?;
     Ok(Arc::new(client))
 }
 

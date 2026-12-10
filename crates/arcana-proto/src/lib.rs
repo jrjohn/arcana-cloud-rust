@@ -7,6 +7,7 @@
 //! dependency cycle.
 
 pub mod convert;
+pub mod internal_auth;
 pub mod tls;
 
 pub use tls::{TlsConfigBuilder, build_client_tls_from_ca, build_client_tls_from_config};

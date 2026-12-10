@@ -3,14 +3,36 @@
 use crate::di::{health_server, job_queue_server, worker_server};
 use arcana_proto::{auth, user};
 use crate::services::{AuthGrpcService, UserGrpcService};
+use arcana_proto::internal_auth::InternalAuth;
 use arcana_proto::tls::TlsConfigBuilder;
+use crate::interceptors::require_jwt_interceptor;
+use arcana_security::TokenProvider;
 use arcana_config::{SecurityConfig, ServerConfig};
 use arcana_core::ArcanaResult;
 use arcana_service::{AuthService, UserService};
 use std::net::SocketAddr;
 use std::sync::Arc;
+use tonic::service::interceptor::InterceptedService;
 use tonic::transport::{Server, ServerTlsConfig};
 use tracing::info;
+
+/// Credentials the gRPC server checks on incoming calls.
+///
+/// * `internal` — the inter-layer shared secret. Required by the services
+///   that only other tiers call (`UserService`, `AuthService`,
+///   `WorkerService`); in a layered deployment the controller reaches the
+///   service tier through them.
+/// * `token_provider` — validates end-user JWTs. Required by the externally
+///   facing `JobQueueService`.
+///
+/// The health service stays unauthenticated for liveness/readiness probes.
+#[derive(Clone)]
+pub struct GrpcAuth {
+    /// Inter-layer shared secret.
+    pub internal: InternalAuth,
+    /// End-user JWT validator.
+    pub token_provider: Arc<TokenProvider>,
+}
 
 /// gRPC server builder for service layer (exposes `UserService` and `AuthService`).
 pub struct GrpcServer {
@@ -18,6 +40,7 @@ pub struct GrpcServer {
     user_service: Arc<dyn UserService>,
     auth_service: Arc<dyn AuthService>,
     tls_config: Option<ServerTlsConfig>,
+    auth: GrpcAuth,
 }
 
 impl GrpcServer {
@@ -30,6 +53,7 @@ impl GrpcServer {
         config: &ServerConfig,
         user_service: Arc<dyn UserService>,
         auth_service: Arc<dyn AuthService>,
+        auth: GrpcAuth,
     ) -> ArcanaResult<Self> {
         let addr = config.grpc_addr().parse().map_err(|e| {
             arcana_core::ArcanaError::Configuration(format!("Invalid gRPC address: {e}"))
@@ -40,6 +64,7 @@ impl GrpcServer {
             user_service,
             auth_service,
             tls_config: None,
+            auth,
         })
     }
 
@@ -55,6 +80,7 @@ impl GrpcServer {
         security_config: &SecurityConfig,
         user_service: Arc<dyn UserService>,
         auth_service: Arc<dyn AuthService>,
+        auth: GrpcAuth,
     ) -> ArcanaResult<Self> {
         let addr = config.grpc_addr().parse().map_err(|e| {
             arcana_core::ArcanaError::Configuration(format!("Invalid gRPC address: {e}"))
@@ -69,6 +95,7 @@ impl GrpcServer {
             user_service,
             auth_service,
             tls_config,
+            auth,
         })
     }
 
@@ -95,12 +122,21 @@ impl GrpcServer {
             })?;
         }
 
+        let internal = self.auth.internal.server_interceptor();
+        let jwt = require_jwt_interceptor(self.auth.token_provider);
+
         builder
             .add_service(health_server())
-            .add_service(user::user_service_server::UserServiceServer::new(user_grpc_service))
-            .add_service(auth::auth_service_server::AuthServiceServer::new(auth_grpc_service))
-            .add_service(job_queue_server())
-            .add_service(worker_server())
+            .add_service(user::user_service_server::UserServiceServer::with_interceptor(
+                user_grpc_service,
+                internal.clone(),
+            ))
+            .add_service(auth::auth_service_server::AuthServiceServer::with_interceptor(
+                auth_grpc_service,
+                internal.clone(),
+            ))
+            .add_service(InterceptedService::new(job_queue_server(), jwt))
+            .add_service(InterceptedService::new(worker_server(), internal))
             .serve(self.addr)
             .await
             .map_err(|e| arcana_core::ArcanaError::Internal(format!("gRPC server error: {e}")))?;
