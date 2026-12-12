@@ -10,7 +10,7 @@
 
 pipeline {
     // agent none at the top: the executor is taken by the "Rust CI" wrapper stage below,
-    // i.e. only AFTER lock('ci-rust-build') is acquired, so a build waiting for the lock
+    // i.e. only AFTER lock('ci-heavy-build') is acquired, so a build waiting for the lock
     // holds no executor (same shape as android #83 / springboot #176).
     agent none
 
@@ -25,7 +25,7 @@ pipeline {
         // were serialized for the same reason (ci-android-build / ci-springboot-build).
         // lock MUST stay BEFORE timeout: options nest in declaration order, so the timeout
         // starts only after the lock is acquired and lock-wait never counts toward it.
-        lock('ci-rust-build')
+        lock('ci-heavy-build')
         timeout(time: 180, unit: 'MINUTES')
         buildDiscarder(logRotator(numToKeepStr: '20', artifactNumToKeepStr: '1'))
         // PR builds: a newer push aborts the older build (frees executors + locks; Renovate PRs stacked 5 builds 2026-12-09).
