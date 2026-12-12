@@ -141,7 +141,8 @@ fn settings(max_attempts: u32, failure_threshold: u64, open_ms: u64, timeout_ms:
 
 fn client(url: &str, s: ResilienceSettings) -> RemoteUserRepository {
     let channel = Endpoint::from_shared(url.to_string()).unwrap().connect_lazy();
-    RemoteUserRepository::from_channel(channel).with_resilience(ResilienceExecutor::new("repository", s))
+    let auth = arcana_proto::internal_auth::InternalAuth::new("resilience-test-secret-0123456789abcdef").unwrap();
+    RemoteUserRepository::from_channel(channel, &auth).with_resilience(ResilienceExecutor::new("repository", s))
 }
 
 #[tokio::test]

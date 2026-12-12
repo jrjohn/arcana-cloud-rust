@@ -9,6 +9,7 @@
 
 use arcana_config::{AppConfig, ConfigLoader, DeploymentLayer, DeploymentMode};
 use arcana_core::ArcanaResult;
+use arcana_grpc::proto::internal_auth::InternalAuth;
 use arcana_jobs::JobsConfig;
 use arcana_rest::create_router;
 use tracing::{error, info};
@@ -186,7 +187,8 @@ async fn run_monolithic(config: AppConfig, jobs_config: JobsConfig) -> ArcanaRes
         .map_err(|e| arcana_core::ArcanaError::Internal(format!("Failed to bind REST: {e}")))?;
 
     // Create gRPC server
-    let grpc_server = arcana_grpc::GrpcServer::new(&config.server, user_service, auth_service)?;
+    let grpc_server =
+        arcana_grpc::GrpcServer::new(&config.server, user_service, auth_service, grpc_auth(&config)?)?;
 
     // A monolithic deployment is one container that does everything, so it
     // hosts the job runtime in-process rather than in separate pods.
@@ -224,8 +226,9 @@ async fn run_controller_layer_grpc(config: AppConfig) -> ArcanaResult<()> {
     info!("Connecting to service layer at: {}", service_url);
 
     // Create remote service clients via gRPC
-    let user_service = arcana_grpc::create_remote_user_service(service_url).await?;
-    let auth_service = arcana_grpc::create_remote_auth_service(service_url).await?;
+    let internal_auth = InternalAuth::from_env()?;
+    let user_service = arcana_grpc::create_remote_user_service(service_url, &internal_auth).await?;
+    let auth_service = arcana_grpc::create_remote_auth_service(service_url, &internal_auth).await?;
 
     // Create token provider for JWT validation (still local)
     let token_provider = arcana_security::TokenProvider::new(std::sync::Arc::new(config.security.clone()))?;
@@ -294,7 +297,7 @@ async fn run_service_layer_grpc(config: AppConfig) -> ArcanaResult<()> {
 
     // Create gRPC server to expose services
     let grpc_server =
-        arcana_grpc::GrpcServer::new(&config.server, user_service.clone(), auth_service.clone())?;
+        arcana_grpc::GrpcServer::new(&config.server, user_service.clone(), auth_service.clone(), grpc_auth(&config)?)?;
 
     info!(
         "Starting gRPC server on {}",
@@ -332,7 +335,7 @@ async fn run_repository_layer(config: AppConfig) -> ArcanaResult<()> {
 
     // Create gRPC server to expose repository
     let grpc_server =
-        arcana_repository::remote::RepositoryGrpcServer::new(&config.server, user_repository)?;
+        arcana_repository::remote::RepositoryGrpcServer::new(&config.server, user_repository, InternalAuth::from_env()?)?;
 
     info!(
         "Starting Repository gRPC server on {}",
@@ -343,6 +346,18 @@ async fn run_repository_layer(config: AppConfig) -> ArcanaResult<()> {
 
     info!("Repository layer shutdown complete");
     Ok(())
+}
+
+/// Credentials for the service-tier gRPC server: the inter-layer shared
+/// secret (refuses to start without `GRPC_SHARED_SECRET`) and the JWT
+/// validator for externally facing services.
+fn grpc_auth(config: &AppConfig) -> ArcanaResult<arcana_grpc::GrpcAuth> {
+    Ok(arcana_grpc::GrpcAuth {
+        internal: InternalAuth::from_env()?,
+        token_provider: std::sync::Arc::new(arcana_security::TokenProvider::new(
+            std::sync::Arc::new(config.security.clone()),
+        )?),
+    })
 }
 
 /// Creates a REST router using legacy `AppState` (for controller layer with remote services).

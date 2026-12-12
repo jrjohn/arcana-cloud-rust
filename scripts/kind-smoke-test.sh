@@ -130,6 +130,11 @@ kind load docker-image "${CI_IMAGE}" --name "${CLUSTER_NAME}"
 echo ""
 echo "▶ [5/7] Applying manifest '${MANIFEST}' ..."
 # --validate=false skips OpenAPI schema download (avoids network issues in DinD)
+# Inter-layer gRPC shared secret: a fresh random value per run, never committed.
+kubectl create namespace "${NS}" --dry-run=client -o yaml | kubectl apply -f - --validate=false
+kubectl -n "${NS}" create secret generic arcana-grpc-auth \
+    --from-literal=GRPC_SHARED_SECRET="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" \
+    --dry-run=client -o yaml | kubectl apply -f - --validate=false
 kubectl apply -f "${MANIFEST}" --validate=false
 
 # ── 6. Wait for pods ─────────────────────────────────────────
