@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.0](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.3.14...v1.4.0) (2026-12-12)
+
+
+### Features
+
+* **resilience:** 把斷路器/重試/逾時接上跨層呼叫,WASM plugin 真的執行,README 逐條對帳 ([ae34674](https://github.com/jrjohn/arcana-cloud-rust/commit/ae346747ff8690db8b5d6c4f5d82630455c1a15e))
+* **resilience:** 斷路器/重試/逾時接上跨層呼叫、WASM plugin 真的執行、README 逐條對帳 ([#313](https://github.com/jrjohn/arcana-cloud-rust/issues/313)) ([ae34674](https://github.com/jrjohn/arcana-cloud-rust/commit/ae346747ff8690db8b5d6c4f5d82630455c1a15e))
+
 ## [1.3.14](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.3.13...v1.3.14) (2026-12-09)
 
 
