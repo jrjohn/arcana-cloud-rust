@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.1](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.4.0...v1.4.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **deps:** update dependency jrjohn/arcana-arch-qube to v0.7.2 ([#315](https://github.com/jrjohn/arcana-cloud-rust/issues/315)) ([a2dc286](https://github.com/jrjohn/arcana-cloud-rust/commit/a2dc28606d682847f01084d97c7149955f0f1d69))
+* **deps:** update rust crate hyper-util to v0.1.22 ([#317](https://github.com/jrjohn/arcana-cloud-rust/issues/317)) ([43f023c](https://github.com/jrjohn/arcana-cloud-rust/commit/43f023ca2a79830a628b369f4050d293219e2362))
+
 ## [1.4.0](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.3.14...v1.4.0) (2026-12-12)
 
 
