@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.3](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.4.2...v1.4.3) (2026-12-13)
+
+
+### Bug Fixes
+
+* **deps:** update rust crate tokio to v1.54.2 ([#326](https://github.com/jrjohn/arcana-cloud-rust/issues/326)) ([c97d52b](https://github.com/jrjohn/arcana-cloud-rust/commit/c97d52b71e2bd62295307ee264497abfa90eba3b))
+* **deps:** update rust crate tonic to v0.14.10 ([#327](https://github.com/jrjohn/arcana-cloud-rust/issues/327)) ([896e8a5](https://github.com/jrjohn/arcana-cloud-rust/commit/896e8a598f620be613e4df475684cb563d9e7451))
+
 ## [1.4.2](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.4.1...v1.4.2) (2026-12-13)
 
 
