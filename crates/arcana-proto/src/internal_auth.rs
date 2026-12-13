@@ -188,7 +188,7 @@ mod tests {
         let mut wrong = Request::new(());
         wrong
             .metadata_mut()
-            .insert(INTERNAL_AUTH_HEADER, "fedcba9876543210fedcba9876543210".parse().unwrap());
+            .insert(INTERNAL_AUTH_HEADER, "fedcba9876543210fedcba9876543210".parse().unwrap()); // safe-qube:allow(generic-api-key) test-only wrong-secret fixture inside #[cfg(test)] until=2027-06-01
         assert_eq!(check(wrong).unwrap_err().code(), tonic::Code::Unauthenticated);
     }
 
