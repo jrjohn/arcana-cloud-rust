@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.4.2](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.4.1...v1.4.2) (2026-12-13)
+
+
+### Bug Fixes
+
+* **deps:** update rust crate chrono to v0.4.46 ([#323](https://github.com/jrjohn/arcana-cloud-rust/issues/323)) ([3921e1f](https://github.com/jrjohn/arcana-cloud-rust/commit/3921e1f042c7ab324b91f00f5246500d26847a8c))
+* **deps:** update rust crate redis to v1.8.5 ([#324](https://github.com/jrjohn/arcana-cloud-rust/issues/324)) ([0bf7fdc](https://github.com/jrjohn/arcana-cloud-rust/commit/0bf7fdc6d6cdeb84cff040032bfc8dc9f4eaa43b))
+* **grpc:** 強化層間 gRPC 存取控制 ([#319](https://github.com/jrjohn/arcana-cloud-rust/issues/319)) ([1b61d7a](https://github.com/jrjohn/arcana-cloud-rust/commit/1b61d7a80977100dea58c3b94c9b2ac1d672c2f6))
+
 ## [1.4.1](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.4.0...v1.4.1) (2026-12-12)
 
 
