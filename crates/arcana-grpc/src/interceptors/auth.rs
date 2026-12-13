@@ -36,6 +36,26 @@ pub fn auth_interceptor(
     }
 }
 
+/// Strict variant of [`auth_interceptor`] for externally reachable services:
+/// rejects calls without a valid `Bearer` access token with `UNAUTHENTICATED`
+/// and attaches the validated [`Claims`] otherwise.
+pub fn require_jwt_interceptor(
+    token_provider: Arc<TokenProvider>,
+) -> impl Fn(Request<()>) -> Result<Request<()>, Status> + Clone {
+    move |mut request: Request<()>| {
+        let claims = request
+            .metadata()
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|h| h.strip_prefix("Bearer "))
+            .and_then(|token| token_provider.validate_access_token(token).ok())
+            .ok_or_else(|| Status::unauthenticated("Authentication required"))?;
+        debug!("gRPC: Authenticated user: {}", claims.username);
+        request.extensions_mut().insert(claims);
+        Ok(request)
+    }
+}
+
 /// Extracts claims from a gRPC request.
 pub fn extract_claims<T>(request: &Request<T>) -> Option<&Claims> {
     request.extensions().get::<Claims>()

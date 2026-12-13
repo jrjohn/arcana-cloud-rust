@@ -181,6 +181,8 @@ pub async fn build_monolithic_module(
 ///
 /// # Errors
 ///
+/// Returns [`arcana_core::ArcanaError::Configuration`] if `GRPC_SHARED_SECRET` is
+/// unset or shorter than 32 characters.
 /// Propagates the error from [`RemoteUserRepository::connect`] if the gRPC
 /// channel to `repository_url` cannot be established.
 /// Returns [`arcana_core::ArcanaError::Cache`] if Redis is enabled and the
@@ -192,7 +194,10 @@ pub async fn build_distributed_service_module(
     resilience_config: &ResilienceConfig,
 ) -> ArcanaResult<Arc<DistributedServiceModule>> {
     // Create remote repository client (async operation)
-    let remote_repo = RemoteUserRepository::connect(repository_url).await?;
+    // Every call to the repository tier carries the inter-layer secret;
+    // refuses to start without `GRPC_SHARED_SECRET`.
+    let internal_auth = arcana_grpc::proto::internal_auth::InternalAuth::from_env()?;
+    let remote_repo = RemoteUserRepository::connect(repository_url, &internal_auth).await?;
 
     // Every call to the repository tier goes through circuit breaker + retry + timeout.
     let resilience =

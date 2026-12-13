@@ -206,7 +206,7 @@ pipeline {
             steps {
                 sh '''
                     JENKINS_ID=$(hostname)
-                    RUST_IMAGE=placeholder docker compose -p arcana-ci-rust-grpc \
+                    GRPC_SHARED_SECRET=placeholder RUST_IMAGE=placeholder docker compose -p arcana-ci-rust-grpc \
                         -f deployment/layered/docker-compose-ci-grpc.yml \
                         down -v --remove-orphans 2>/dev/null || true
                     # Reclaim the host bridge address pool before `up` creates
@@ -218,6 +218,8 @@ pipeline {
                     # only removes container-less networks, so live builds are safe.
                     # Mirrors the android pipeline fix for the same error.
                     docker network prune -f >/dev/null 2>&1 || true
+                    # Inter-layer gRPC shared secret: random per run, never committed.
+                    export GRPC_SHARED_SECRET=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \\n')
                     RUST_IMAGE=${IMAGE_TAG}:build-${BUILD_NUMBER} \
                     docker compose -p arcana-ci-rust-grpc \
                         -f deployment/layered/docker-compose-ci-grpc.yml up -d
@@ -286,7 +288,7 @@ pipeline {
                 always {
                     sh '''
                         docker network disconnect arcana-ci-rust-net $(hostname) 2>/dev/null || true
-                        RUST_IMAGE=placeholder docker compose -p arcana-ci-rust-grpc \
+                        GRPC_SHARED_SECRET=placeholder RUST_IMAGE=placeholder docker compose -p arcana-ci-rust-grpc \
                             -f deployment/layered/docker-compose-ci-grpc.yml \
                             down -v --remove-orphans 2>/dev/null || true
                     '''

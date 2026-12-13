@@ -2,6 +2,7 @@
 
 use arcana_proto::{convert, repository};
 use arcana_proto::build_client_tls_from_config;
+use arcana_proto::internal_auth::{AuthenticatedChannel, InternalAuth};
 use arcana_config::SecurityConfig;
 use arcana_core::{ArcanaError, ArcanaResult, Page, PageRequest, User, UserId, UserRole};
 use arcana_resilience::ResilienceExecutor;
@@ -12,7 +13,7 @@ use std::sync::Arc;
 use tonic::transport::{Channel, Endpoint};
 use tracing::{debug, info};
 
-type Client = repository::repository_service_client::RepositoryServiceClient<Channel>;
+type Client = repository::repository_service_client::RepositoryServiceClient<AuthenticatedChannel>;
 
 /// Name used for this client's circuit breaker and in error messages.
 pub const REMOTE_REPOSITORY_SERVICE: &str = "repository";
@@ -40,13 +41,15 @@ impl RemoteUserRepository {
     ///
     /// Returns `ArcanaError::Internal` if the gRPC channel to `addr` cannot be established
     /// (invalid URI or connection failure).
-    pub async fn connect(addr: &str) -> ArcanaResult<Self> {
+    pub async fn connect(addr: &str, auth: &InternalAuth) -> ArcanaResult<Self> {
         info!("Connecting to repository service at {} (no TLS)", addr);
-        let client = repository::repository_service_client::RepositoryServiceClient::connect(addr.to_string())
+        let channel = Endpoint::try_from(addr.to_string())
+            .map_err(|e| ArcanaError::Internal(format!("Failed to connect to repository service: {e}")))?
+            .connect()
             .await
             .map_err(|e| ArcanaError::Internal(format!("Failed to connect to repository service: {e}")))?;
 
-        Ok(Self { client, resilience: ResilienceExecutor::default() })
+        Ok(Self::from_channel(channel, auth))
     }
 
     /// Creates a new remote repository client with TLS configuration.
@@ -58,7 +61,11 @@ impl RemoteUserRepository {
     /// Returns `ArcanaError::Configuration` if TLS is enabled but `tls_cert_path` is unset or
     /// the CA certificate cannot be read, if `addr` is not a valid endpoint URI, or if the TLS
     /// settings cannot be applied; returns `ArcanaError::Internal` if the connection fails.
-    pub async fn connect_with_tls(addr: &str, security_config: &SecurityConfig) -> ArcanaResult<Self> {
+    pub async fn connect_with_tls(
+        addr: &str,
+        security_config: &SecurityConfig,
+        auth: &InternalAuth,
+    ) -> ArcanaResult<Self> {
         let tls_config = build_client_tls_from_config(security_config)?;
 
         let endpoint = Endpoint::try_from(addr.to_string())
@@ -80,23 +87,24 @@ impl RemoteUserRepository {
                 .map_err(|e| ArcanaError::Internal(format!("Failed to connect: {e}")))?
         };
 
-        Ok(Self {
-            client: repository::repository_service_client::RepositoryServiceClient::new(channel),
-            resilience: ResilienceExecutor::default(),
-        })
+        Ok(Self::from_channel(channel, auth))
     }
 
-    /// Creates from an existing channel.
+    /// Creates from an existing channel; every call carries the inter-layer secret.
     #[must_use]
-    pub fn from_channel(channel: Channel) -> Self {
+    pub fn from_channel(channel: Channel, auth: &InternalAuth) -> Self {
         Self {
-            client: repository::repository_service_client::RepositoryServiceClient::new(channel),
+            client: repository::repository_service_client::RepositoryServiceClient::with_interceptor(
+                channel,
+                auth.client_interceptor(),
+            ),
             resilience: ResilienceExecutor::default(),
         }
     }
 
     /// Creates from an existing gRPC client.
-    pub fn with_client(client: repository::repository_service_client::RepositoryServiceClient<Channel>) -> Self {
+    #[must_use]
+    pub fn with_client(client: Client) -> Self {
         Self { client, resilience: ResilienceExecutor::default() }
     }
 
@@ -117,7 +125,7 @@ impl RemoteUserRepository {
     ///
     /// This is used for Shaku component parameter extraction.
     #[must_use]
-    pub fn client(&self) -> &repository::repository_service_client::RepositoryServiceClient<Channel> {
+    pub fn client(&self) -> &Client {
         &self.client
     }
 }
@@ -326,8 +334,11 @@ impl UserRepository for RemoteUserRepository {
 /// # Errors
 ///
 /// Returns `ArcanaError::Internal` if the gRPC channel to `addr` cannot be established.
-pub async fn create_remote_user_repository(addr: &str) -> ArcanaResult<Arc<dyn UserRepository>> {
-    let client = RemoteUserRepository::connect(addr).await?;
+pub async fn create_remote_user_repository(
+    addr: &str,
+    auth: &InternalAuth,
+) -> ArcanaResult<Arc<dyn UserRepository>> {
+    let client = RemoteUserRepository::connect(addr, auth).await?;
     Ok(Arc::new(client))
 }
 
@@ -341,8 +352,9 @@ pub async fn create_remote_user_repository(addr: &str) -> ArcanaResult<Arc<dyn U
 pub async fn create_remote_user_repository_with_tls(
     addr: &str,
     security_config: &SecurityConfig,
+    auth: &InternalAuth,
 ) -> ArcanaResult<Arc<dyn UserRepository>> {
-    let client = RemoteUserRepository::connect_with_tls(addr, security_config).await?;
+    let client = RemoteUserRepository::connect_with_tls(addr, security_config, auth).await?;
     Ok(Arc::new(client))
 }
 

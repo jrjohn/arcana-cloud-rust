@@ -6,7 +6,11 @@ services:
     container_name: arcana-server
     ports:
       - "8080:8080"
-      - "9090:9090"
+    # gRPC is not published to the host: its user/auth services are for
+    # inter-layer calls (shared secret) and the job queue needs a user JWT.
+    # Publish it explicitly only if you need external gRPC clients.
+    expose:
+      - "9090"
     environment:
       - RUST_LOG=info,arcana=debug
       - ARCANA_ENVIRONMENT=production
@@ -23,6 +27,8 @@ services:
       # Local stack, no certificate pair mounted; production.toml enables gRPC
       # TLS and the process refuses to start without one.
       - ARCANA_SECURITY__GRPC_TLS_ENABLED=false
+      # The gRPC server refuses to start without the inter-layer secret.
+      - GRPC_SHARED_SECRET=${GRPC_SHARED_SECRET:?set GRPC_SHARED_SECRET to >= 32 random chars, e.g. openssl rand -hex 32}
       # A monolithic container is meant to be the whole system, so it also
       # hosts the worker and scheduler in-process.
       - ARCANA_JOBS__ENABLED=true

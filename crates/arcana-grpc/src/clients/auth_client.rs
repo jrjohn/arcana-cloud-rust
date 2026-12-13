@@ -10,12 +10,13 @@ use arcana_service::AuthService;
 use async_trait::async_trait;
 use chrono::{Duration, Utc};
 use std::sync::Arc;
-use tonic::transport::Channel;
+use arcana_proto::internal_auth::{AuthenticatedChannel, InternalAuth};
+use tonic::transport::{Channel, Endpoint};
 use tracing::debug;
 
 /// Remote auth service client that communicates via gRPC.
 pub struct RemoteAuthServiceClient {
-    client: auth::auth_service_client::AuthServiceClient<Channel>,
+    client: auth::auth_service_client::AuthServiceClient<AuthenticatedChannel>,
 }
 
 impl RemoteAuthServiceClient {
@@ -25,19 +26,21 @@ impl RemoteAuthServiceClient {
     ///
     /// Returns `ArcanaError::Internal` if the gRPC channel to `addr` cannot be established
     /// (invalid URI or connection failure).
-    pub async fn connect(addr: &str) -> ArcanaResult<Self> {
-        let client = auth::auth_service_client::AuthServiceClient::connect(addr.to_string())
+    pub async fn connect(addr: &str, auth: &InternalAuth) -> ArcanaResult<Self> {
+        let channel = Endpoint::try_from(addr.to_string())
+            .map_err(|e| ArcanaError::Internal(format!("Failed to connect to auth service: {e}")))?
+            .connect()
             .await
             .map_err(|e| ArcanaError::Internal(format!("Failed to connect to auth service: {e}")))?;
 
-        Ok(Self { client })
+        Ok(Self::from_channel(channel, auth))
     }
 
-    /// Creates from an existing channel.
+    /// Creates from an existing channel; every call carries the inter-layer secret.
     #[must_use]
-    pub fn from_channel(channel: Channel) -> Self {
+    pub fn from_channel(channel: Channel, auth: &InternalAuth) -> Self {
         Self {
-            client: auth::auth_service_client::AuthServiceClient::new(channel),
+            client: auth::auth_service_client::AuthServiceClient::with_interceptor(channel, auth.client_interceptor()),
         }
     }
 }
@@ -186,8 +189,11 @@ impl AuthService for RemoteAuthServiceClient {
 /// # Errors
 ///
 /// Returns `ArcanaError::Internal` if the gRPC channel to `addr` cannot be established.
-pub async fn create_remote_auth_service(addr: &str) -> ArcanaResult<Arc<dyn AuthService>> {
-    let client = RemoteAuthServiceClient::connect(addr).await?;
+pub async fn create_remote_auth_service(
+    addr: &str,
+    auth: &InternalAuth,
+) -> ArcanaResult<Arc<dyn AuthService>> {
+    let client = RemoteAuthServiceClient::connect(addr, auth).await?;
     Ok(Arc::new(client))
 }
 
