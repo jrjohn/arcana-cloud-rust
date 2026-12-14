@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.5](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.4.4...v1.4.5) (2026-12-14)
+
+
+### Bug Fixes
+
+* **deps:** update rust crate sha2 to 0.11 ([#333](https://github.com/jrjohn/arcana-cloud-rust/issues/333)) ([a3a63f2](https://github.com/jrjohn/arcana-cloud-rust/commit/a3a63f2fda5ad1dbabf677fc4ed2994385c5a1a0))
+* **deps:** update rust crate tonic-prost-build to v0.14.10 ([#332](https://github.com/jrjohn/arcana-cloud-rust/issues/332)) ([c8aee2d](https://github.com/jrjohn/arcana-cloud-rust/commit/c8aee2d03dda6157b64ba6ae5497b474c23306b8))
+
 ## [1.4.4](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.4.3...v1.4.4) (2026-12-14)
 
 
