@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.7](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.4.6...v1.4.7) (2026-12-15)
+
+
+### Bug Fixes
+
+* **deps:** update dependency jrjohn/arcana-arch-qube to v0.7.3 ([#338](https://github.com/jrjohn/arcana-cloud-rust/issues/338)) ([08ff4a0](https://github.com/jrjohn/arcana-cloud-rust/commit/08ff4a0d050b31c32e8ba7920c67acbef9e85994))
+
 ## [1.4.6](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.4.5...v1.4.6) (2026-12-15)
 
 
