@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.6](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.4.5...v1.4.6) (2026-12-15)
+
+
+### Bug Fixes
+
+* **deps:** update rust crate testcontainers to 0.29 ([#336](https://github.com/jrjohn/arcana-cloud-rust/issues/336)) ([a122c1c](https://github.com/jrjohn/arcana-cloud-rust/commit/a122c1c1b3090f9237a47f2160527df070d9fd8f))
+* **deps:** update tokio-tracing monorepo ([#335](https://github.com/jrjohn/arcana-cloud-rust/issues/335)) ([369af1d](https://github.com/jrjohn/arcana-cloud-rust/commit/369af1d8b2fd0ee5a0dd5be78d26866537d05c61))
+
 ## [1.4.5](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.4.4...v1.4.5) (2026-12-14)
 
 
