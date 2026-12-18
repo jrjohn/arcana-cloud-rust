@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.10](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.4.9...v1.4.10) (2026-12-18)
+
+
+### Bug Fixes
+
+* **deps:** update rust crate wasmtime to v51.0.2 ([#346](https://github.com/jrjohn/arcana-cloud-rust/issues/346)) ([5bec57e](https://github.com/jrjohn/arcana-cloud-rust/commit/5bec57ead67e6a8ac904da9d3a33267b1ecf368f))
+
 ## [1.4.9](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.4.8...v1.4.9) (2026-12-17)
 
 
