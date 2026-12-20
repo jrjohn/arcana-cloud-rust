@@ -112,8 +112,8 @@ claims:
         from: crates/arcana-server/src/jobs_runtime.rs
       - symbol: register_maintenance_handlers
         from: crates/arcana-server/src/jobs_runtime.rs
-      - symbol: run_once
-        from: crates/arcana-jobs/src/scheduler.rs
+      - symbol: with_store
+        from: crates/arcana-server/src/jobs_runtime.rs
     tests:
       - only_the_leader_enqueues_the_registered_cron_job
       - losing_the_lock_stops_enqueueing
