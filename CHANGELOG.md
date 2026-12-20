@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.4.10...v1.5.0) (2026-12-20)
+
+
+### Features
+
+* 限流接上 REST/gRPC 入口、工作佇列指標真的記錄;README 拿掉未實作項目 ([#348](https://github.com/jrjohn/arcana-cloud-rust/issues/348)) ([12e9ab2](https://github.com/jrjohn/arcana-cloud-rust/commit/12e9ab2529f744fa12bbc48cfa2936eba6d64304))
+
 ## [1.4.10](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.4.9...v1.4.10) (2026-12-18)
 
 
