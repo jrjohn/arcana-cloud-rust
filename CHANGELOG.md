@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.5.0...v1.6.0) (2026-12-20)
+
+
+### Features
+
+* **jobs:** 延遲工作、cron、去重、單一工作逾時轉正 ([#350](https://github.com/jrjohn/arcana-cloud-rust/issues/350)) ([680cc0d](https://github.com/jrjohn/arcana-cloud-rust/commit/680cc0d8a7061545175fed6ec6517f1763787958))
+
 ## [1.5.0](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.4.10...v1.5.0) (2026-12-20)
 
 
