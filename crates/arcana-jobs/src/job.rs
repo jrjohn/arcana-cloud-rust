@@ -183,6 +183,10 @@ pub trait Job: Serialize + DeserializeOwned + Send + Sync + 'static {
     }
 }
 
+fn default_unique_ttl_secs() -> u64 {
+    3600
+}
+
 /// Serialized job data stored in the queue.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JobData {
@@ -228,6 +232,12 @@ pub struct JobData {
     /// Unique key for deduplication.
     pub unique_key: Option<String>,
 
+    /// How long the unique key blocks a duplicate, in seconds.
+    ///
+    /// Released earlier when the job completes, is cancelled or deleted.
+    #[serde(default = "default_unique_ttl_secs")]
+    pub unique_ttl_secs: u64,
+
     /// Error from last failed attempt.
     pub last_error: Option<String>,
 }
@@ -257,6 +267,7 @@ impl JobData {
             tags: Vec::new(),
             retry_policy: Some(serde_json::to_string(&job.retry_policy())?),
             unique_key: job.unique_key(),
+            unique_ttl_secs: job.unique_ttl(),
             last_error: None,
         })
     }
@@ -269,6 +280,17 @@ impl JobData {
     /// JSON for `J`.
     pub fn deserialize<J: Job>(&self) -> JobResult<J> {
         Ok(serde_json::from_str(&self.payload)?)
+    }
+
+    /// Timeout for this job: its own `timeout_secs`, capped by the
+    /// worker-wide limit (`0` = the job did not set one).
+    #[must_use]
+    pub fn effective_timeout(&self, worker_wide: Duration) -> Duration {
+        if self.timeout_secs == 0 {
+            worker_wide
+        } else {
+            worker_wide.min(Duration::from_secs(self.timeout_secs))
+        }
     }
 
     /// Increment attempt counter.

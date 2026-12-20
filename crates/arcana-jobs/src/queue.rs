@@ -156,7 +156,17 @@ pub trait JobQueue: Send + Sync {
     }
 
     /// Enqueue a job with options.
-    async fn enqueue_with<J: Job>(&self, queued: QueuedJob<J>) -> JobResult<JobId>;
+    async fn enqueue_with<J: Job>(&self, queued: QueuedJob<J>) -> JobResult<JobId> {
+        self.enqueue_data(queued.build()?).await
+    }
+
+    /// Enqueue already-built job data.
+    ///
+    /// The single admission path every other `enqueue*` method (and the cron
+    /// scheduler) goes through: a `unique_key` that is already held is refused
+    /// with [`JobError::Duplicate`], and a `scheduled_at` in the future parks
+    /// the job until it is due.
+    async fn enqueue_data(&self, data: JobData) -> JobResult<JobId>;
 
     /// Enqueue a job for later execution.
     async fn enqueue_delayed<J: Job>(&self, job: J, delay: Duration) -> JobResult<JobId> {

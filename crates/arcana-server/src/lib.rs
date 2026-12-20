@@ -14,3 +14,6 @@ pub mod startup;
 
 #[cfg(test)]
 mod job_metrics_tests;
+
+#[cfg(test)]
+mod embedded_jobs_tests;

@@ -94,24 +94,67 @@ claims:
     tests:
       - test_should_dlq_max_retries_exceeded
   - id: job-delayed
-    readme: "`enqueue_delayed` exists, no caller or test yet"
-    status: experimental
-    tests: []
-  - id: job-cron
-    readme: "leader election runs, but no cron jobs are registered"
-    status: experimental
-    tests: []
-  - id: job-dedup
-    readme: "unique keys are checked on enqueue"
-    status: experimental
-    tests: []
-  - id: job-timeout
-    readme: "Worker-wide timeout"
+    readme: "`enqueue_delayed` / `enqueue_at` hold a job until it is due"
     wired:
+      - symbol: InMemoryJobQueue
+        from: crates/arcana-server/src/jobs_runtime.rs
+      - symbol: enqueue_data
+        from: crates/arcana-jobs/src/scheduler.rs
+      - symbol: delay_for_attempt
+        from: crates/arcana-jobs/src/memory/queue.rs
+    tests:
+      - delayed_job_is_held_until_due_while_an_immediate_job_runs_now
+      - failed_job_is_retried_after_its_backoff_not_immediately
+  - id: job-cron
+    readme: "Only the elected leader enqueues; built-in hourly purge"
+    wired:
+      - symbol: schedule_maintenance_jobs
+        from: crates/arcana-server/src/jobs_runtime.rs
+      - symbol: register_maintenance_handlers
+        from: crates/arcana-server/src/jobs_runtime.rs
+      - symbol: run_once
+        from: crates/arcana-jobs/src/scheduler.rs
+    tests:
+      - only_the_leader_enqueues_the_registered_cron_job
+      - losing_the_lock_stops_enqueueing
+      - a_slot_fires_once_until_the_next_cron_time
+      - crates/arcana-server/src/embedded_jobs_tests.rs
+      - embedded_runtime_runs_the_registered_cron_job_end_to_end
+      - embedded_runtime_without_the_purge_schedules_nothing
+  - id: job-dedup
+    readme: "A second enqueue with a held unique key is refused"
+    wired:
+      - symbol: unique_key
+        from: crates/arcana-jobs/src/maintenance.rs
+      - symbol: unique_ttl_secs
+        from: crates/arcana-jobs/src/memory/queue.rs
+    tests:
+      - second_enqueue_with_the_same_unique_key_is_refused_until_the_first_completes
+      - different_unique_keys_and_keyless_jobs_are_not_deduplicated
+      - unique_key_expires_after_its_ttl
+  - id: job-timeout
+    readme: "Per-job `TIMEOUT_SECS`, capped by the worker-wide"
+    wired:
+      - symbol: effective_timeout
+        from: crates/arcana-jobs/src/worker.rs
       - symbol: WorkerPoolConfig
         from: crates/arcana-server/src/jobs_runtime.rs
     tests:
-      - test_worker_config_job_timeout_duration
+      - job_is_cut_off_at_its_own_timeout_not_the_worker_wide_one
+      - job_within_its_own_timeout_completes
+      - worker_wide_timeout_caps_the_job_timeout
+  - id: job-backends
+    readme: "`jobs.backend = \"redis\"` (default"
+    wired:
+      - symbol: JobsBackend
+        from: crates/arcana-server/src/jobs_runtime.rs
+    tests:
+      - embedded_runtime_runs_the_registered_cron_job_end_to_end
+      - dedicated_roles_refuse_the_process_local_backend
+  - id: job-redis-delay-dedup-leader
+    readme: "Redis-backed delay / dedup / leader lock"
+    status: experimental
+    tests: []
   - id: job-metrics
     readme: "Worker pool records dequeued / completed / failed / timed-out counters"
     wired:

@@ -215,6 +215,7 @@ impl<Q: JobQueue + 'static> WorkerPool<Q> {
                                     let job_name = job_data.name.clone();
                                     let queue_name = job_data.queue.clone();
                                     let ctx = job_data.to_context(&worker_id);
+                                    let job_timeout = job_data.effective_timeout(job_timeout);
                                     let started = std::time::Instant::now();
                                     JobMetrics::job_dequeued(&queue_name, &job_name);
                                     if let Ok(waited) = (chrono::Utc::now() - job_data.scheduled_at).to_std() {
@@ -442,5 +443,80 @@ mod tests {
         let config = WorkerPoolConfig::default();
         assert_eq!(config.concurrency, 4);
         assert_eq!(config.queues, vec!["default".to_string()]);
+    }
+
+    mod per_job_timeout {
+        use super::super::*;
+        use crate::config::JobsConfig;
+        use crate::memory::InMemoryJobQueue;
+        use crate::queue::QueuedJob;
+        use crate::retry::RetryPolicy;
+        use serde::{Deserialize, Serialize};
+
+        #[derive(Serialize, Deserialize)]
+        struct Sleepy {
+            millis: u64,
+        }
+
+        #[async_trait]
+        impl Job for Sleepy {
+            const NAME: &'static str = "sleepy";
+            const TIMEOUT_SECS: u64 = 1;
+            async fn execute(&self, _ctx: JobContext) -> Result<(), JobError> {
+                tokio::time::sleep(Duration::from_millis(self.millis)).await;
+                Ok(())
+            }
+        }
+
+        async fn run(millis: u64) -> (u64, u64) {
+            let queue = Arc::new(InMemoryJobQueue::new(&JobsConfig::default()));
+            queue
+                .enqueue_with(QueuedJob::new(Sleepy { millis }).with_retry(RetryPolicy::none()))
+                .await
+                .unwrap();
+            let pool = Arc::new(WorkerPool::new(
+                queue,
+                WorkerPoolConfig {
+                    concurrency: 1,
+                    job_timeout: Duration::from_mins(1), // worker-wide: far above the job's own 1 s
+                    poll_interval: Duration::from_millis(10),
+                    shutdown_timeout: Duration::from_millis(100),
+                    ..WorkerPoolConfig::default()
+                },
+            ));
+            pool.register_job::<Sleepy>();
+            let runner = { let pool = pool.clone(); tokio::spawn(async move { pool.start().await }) };
+            let deadline = std::time::Instant::now() + Duration::from_secs(4);
+            while pool.jobs_processed() + pool.jobs_failed() == 0 && std::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            pool.stop();
+            let _ = runner.await;
+            (pool.jobs_processed(), pool.jobs_failed())
+        }
+
+        #[tokio::test]
+        async fn job_is_cut_off_at_its_own_timeout_not_the_worker_wide_one() {
+            let started = std::time::Instant::now();
+            assert_eq!(run(3_000).await, (0, 1));
+            assert!(started.elapsed() < Duration::from_millis(2_900), "cut at ~1 s, not after the 3 s sleep");
+        }
+
+        #[tokio::test]
+        async fn job_within_its_own_timeout_completes() {
+            assert_eq!(run(50).await, (1, 0));
+        }
+
+        #[test]
+        fn worker_wide_timeout_caps_the_job_timeout() {
+            let mut data = JobData::new(&Sleepy { millis: 0 }).unwrap();
+            for (job_secs, worker, want) in [(300, 10, 10), (5, 300, 5), (0, 300, 300)] {
+                data.timeout_secs = job_secs;
+                assert_eq!(
+                    data.effective_timeout(Duration::from_secs(worker)),
+                    Duration::from_secs(want)
+                );
+            }
+        }
     }
 }

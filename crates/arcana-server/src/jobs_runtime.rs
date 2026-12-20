@@ -18,8 +18,12 @@ use std::time::Duration;
 
 use arcana_config::{AppConfig, ServerConfig};
 use arcana_core::{ArcanaError, ArcanaResult};
-use arcana_jobs::redis::{create_pool, RedisJobQueue};
-use arcana_jobs::{JobsConfig, Scheduler, WorkerPool, WorkerPoolConfig};
+use arcana_jobs::maintenance::{register_maintenance_handlers, schedule_maintenance_jobs};
+use arcana_jobs::memory::{InMemoryJobQueue, InMemorySchedulerStore};
+use arcana_jobs::redis::{create_pool, RedisJobQueue, RedisSchedulerStore};
+use arcana_jobs::{
+    JobQueue, JobsBackend, JobsConfig, Scheduler, SchedulerStore, WorkerPool, WorkerPoolConfig,
+};
 use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
 use tracing::{info, warn};
 
@@ -34,6 +38,7 @@ use crate::handler::ops::{ops_router, OpsState};
 /// cannot be created.
 pub async fn run_worker(config: AppConfig, jobs_config: JobsConfig) -> ArcanaResult<()> {
     info!("Starting Worker role");
+    require_shared_backend(&jobs_config, "worker")?;
 
     let metrics = install_metrics("worker")?;
     let ready = Arc::new(AtomicBool::new(false));
@@ -51,9 +56,9 @@ pub async fn run_worker(config: AppConfig, jobs_config: JobsConfig) -> ArcanaRes
     );
 
     let queue = Arc::new(RedisJobQueue::new(pool, jobs_config.clone()));
-    let worker_pool = Arc::new(WorkerPool::new(queue, worker_config.clone()));
+    let worker_pool = Arc::new(WorkerPool::new(queue.clone(), worker_config.clone()));
 
-    register_job_handlers(&worker_pool);
+    register_job_handlers(&worker_pool, queue);
 
     let runner = {
         let worker_pool = worker_pool.clone();
@@ -82,6 +87,7 @@ pub async fn run_worker(config: AppConfig, jobs_config: JobsConfig) -> ArcanaRes
 /// the scheduler Redis pool cannot be created.
 pub async fn run_scheduler(config: AppConfig, jobs_config: JobsConfig) -> ArcanaResult<()> {
     info!("Starting Scheduler role");
+    require_shared_backend(&jobs_config, "scheduler")?;
 
     if !jobs_config.scheduler.enabled {
         return Err(ArcanaError::Configuration(
@@ -104,7 +110,7 @@ pub async fn run_scheduler(config: AppConfig, jobs_config: JobsConfig) -> Arcana
         jobs_config.scheduler.clone(),
     ));
 
-    register_scheduled_jobs(&scheduler);
+    register_scheduled_jobs(&scheduler, &jobs_config)?;
 
     let runner = {
         let scheduler = scheduler.clone();
@@ -124,27 +130,37 @@ pub async fn run_scheduler(config: AppConfig, jobs_config: JobsConfig) -> Arcana
     Ok(())
 }
 
+/// The dedicated roles are separate processes, so they only work on a queue
+/// every process shares.
+fn require_shared_backend(jobs_config: &JobsConfig, role: &str) -> ArcanaResult<()> {
+    if jobs_config.backend == JobsBackend::Memory {
+        return Err(ArcanaError::Configuration(format!(
+            "deployment layer '{role}' needs jobs.backend = \"redis\": a memory queue is not shared between processes"
+        )));
+    }
+    Ok(())
+}
+
 /// Registers the job handlers this deployment knows how to execute.
 ///
 /// The registry is deliberately explicit: an unregistered job name is failed
-/// rather than silently dropped, so an empty registry is a loud condition and
-/// not a quiet one.
-fn register_job_handlers(pool: &WorkerPool<RedisJobQueue>) {
-    // No production `Job` implementations exist in this workspace yet.
-    // Register them here as they are added.
-    if pool.handler_count() == 0 {
-        warn!(
-            "Worker started with no registered job handlers; \
-             every dequeued job will be failed as unknown"
-        );
-    }
+/// rather than silently dropped.
+fn register_job_handlers<Q: JobQueue + 'static>(pool: &WorkerPool<Q>, queue: Arc<Q>) {
+    register_maintenance_handlers(pool, queue);
+    // Register application job types here as they are added.
 }
 
 /// Registers the cron entries this deployment owns.
-fn register_scheduled_jobs(scheduler: &Scheduler<RedisJobQueue>) {
+fn register_scheduled_jobs<Q: JobQueue + 'static>(
+    scheduler: &Scheduler<Q>,
+    jobs_config: &JobsConfig,
+) -> ArcanaResult<()> {
+    schedule_maintenance_jobs(scheduler, jobs_config)
+        .map_err(|e| ArcanaError::Configuration(format!("jobs.scheduler: {e}")))?;
     if scheduler.list_jobs().is_empty() {
         warn!("Scheduler started with no registered cron jobs; it will only hold leadership");
     }
+    Ok(())
 }
 
 /// Installs the Prometheus recorder and describes the job metrics.
@@ -217,25 +233,31 @@ async fn drain<E: std::fmt::Display>(
 /// requiring the separate pods a layered deployment uses. The behaviour of a
 /// job is identical either way -- only where it runs differs.
 pub struct EmbeddedJobs {
-    worker_pool: Arc<WorkerPool<RedisJobQueue>>,
-    scheduler: Option<Arc<Scheduler<RedisJobQueue>>>,
+    stop: Vec<Box<dyn Fn() + Send + Sync>>,
     worker_task: tokio::task::JoinHandle<arcana_jobs::JobResult<()>>,
     scheduler_task: Option<tokio::task::JoinHandle<arcana_jobs::JobResult<()>>>,
     shutdown_timeout: Duration,
+    #[cfg(test)]
+    probe: Box<dyn Fn() -> (u64, u64) + Send + Sync>,
 }
 
 impl EmbeddedJobs {
     /// Stops both components and waits for them to drain.
     pub async fn shutdown(self) {
         info!("Stopping embedded job runtime...");
-        self.worker_pool.stop();
-        if let Some(scheduler) = &self.scheduler {
-            scheduler.stop();
+        for stop in &self.stop {
+            stop();
         }
         drain(self.worker_task, self.shutdown_timeout, "embedded worker pool").await;
         if let Some(task) = self.scheduler_task {
             drain(task, Duration::from_secs(15), "embedded scheduler").await;
         }
+    }
+
+    /// (cron jobs enqueued by the scheduler, jobs the worker completed).
+    #[cfg(test)]
+    pub(crate) fn counters(&self) -> (u64, u64) {
+        (self.probe)()
     }
 }
 
@@ -246,49 +268,80 @@ impl EmbeddedJobs {
 ///
 /// # Errors
 ///
-/// Returns [`ArcanaError::Internal`] if jobs are enabled and the job-queue
-/// Redis pool cannot be created.
+/// Returns [`ArcanaError::Internal`] if jobs are enabled on the Redis backend
+/// and the Redis pool cannot be created, and [`ArcanaError::Configuration`] if
+/// a built-in cron expression is invalid.
 pub async fn spawn_embedded(jobs_config: &JobsConfig) -> ArcanaResult<Option<EmbeddedJobs>> {
     if !jobs_config.enabled {
         info!("Embedded job runtime disabled (jobs.enabled = false)");
         return Ok(None);
     }
 
-    info!("Starting embedded job runtime");
+    info!(backend = ?jobs_config.backend, "Starting embedded job runtime");
 
-    let pool = create_pool(&jobs_config.redis)
-        .await
-        .map_err(|e| ArcanaError::Internal(format!("Job queue Redis pool: {e}")))?;
+    match jobs_config.backend {
+        JobsBackend::Redis => {
+            let pool = create_pool(&jobs_config.redis)
+                .await
+                .map_err(|e| ArcanaError::Internal(format!("Job queue Redis pool: {e}")))?;
+            let queue = Arc::new(RedisJobQueue::new(pool.clone(), jobs_config.clone()));
+            let store = Arc::new(RedisSchedulerStore::new(pool, &jobs_config.scheduler.key_prefix));
+            start_embedded(queue, store, jobs_config).map(Some)
+        }
+        JobsBackend::Memory => {
+            let queue = Arc::new(InMemoryJobQueue::new(jobs_config));
+            let store = Arc::new(InMemorySchedulerStore::new());
+            start_embedded(queue, store, jobs_config).map(Some)
+        }
+    }
+}
 
+fn start_embedded<Q: JobQueue + 'static>(
+    queue: Arc<Q>,
+    store: Arc<dyn SchedulerStore>,
+    jobs_config: &JobsConfig,
+) -> ArcanaResult<EmbeddedJobs> {
     let worker_config = WorkerPoolConfig::from(&jobs_config.worker);
     let shutdown_timeout = worker_config.shutdown_timeout;
-    let queue = Arc::new(RedisJobQueue::new(pool.clone(), jobs_config.clone()));
 
     let worker_pool = Arc::new(WorkerPool::new(queue.clone(), worker_config));
-    register_job_handlers(&worker_pool);
+    register_job_handlers(&worker_pool, queue.clone());
+
+    let scheduler = if jobs_config.scheduler.enabled {
+        let scheduler = Arc::new(Scheduler::with_store(store, queue, jobs_config.scheduler.clone()));
+        register_scheduled_jobs(&scheduler, jobs_config)?;
+        Some(scheduler)
+    } else {
+        info!("Embedded scheduler disabled (jobs.scheduler.enabled = false)");
+        None
+    };
+
     let worker_task = {
         let worker_pool = worker_pool.clone();
         tokio::spawn(async move { worker_pool.start().await })
     };
+    let scheduler_task = scheduler.clone().map(|scheduler| {
+        tokio::spawn(async move { scheduler.start().await })
+    });
 
-    let (scheduler, scheduler_task) = if jobs_config.scheduler.enabled {
-        let scheduler = Arc::new(Scheduler::new(pool, queue, jobs_config.scheduler.clone()));
-        register_scheduled_jobs(&scheduler);
-        let task = {
-            let scheduler = scheduler.clone();
-            tokio::spawn(async move { scheduler.start().await })
-        };
-        (Some(scheduler), Some(task))
-    } else {
-        info!("Embedded scheduler disabled (jobs.scheduler.enabled = false)");
-        (None, None)
-    };
+    let mut stop: Vec<Box<dyn Fn() + Send + Sync>> = Vec::new();
+    {
+        let worker_pool = worker_pool.clone();
+        stop.push(Box::new(move || worker_pool.stop()));
+    }
+    if let Some(scheduler) = scheduler.clone() {
+        stop.push(Box::new(move || scheduler.stop()));
+    }
 
-    Ok(Some(EmbeddedJobs {
-        worker_pool,
-        scheduler,
+    Ok(EmbeddedJobs {
+        stop,
         worker_task,
         scheduler_task,
         shutdown_timeout,
-    }))
+        #[cfg(test)]
+        probe: Box::new(move || {
+            let cron = scheduler.as_ref().map_or(0, |s| s.stats().jobs_executed);
+            (cron, worker_pool.jobs_processed())
+        }),
+    })
 }

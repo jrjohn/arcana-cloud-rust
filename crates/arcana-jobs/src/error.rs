@@ -40,6 +40,10 @@ pub enum JobError {
     #[error("Invalid job state: expected {expected}, got {actual}")]
     InvalidState { expected: String, actual: String },
 
+    /// A job with the same unique key is already queued or running.
+    #[error("Duplicate job: {0}")]
+    Duplicate(String),
+
     /// Queue is full.
     #[error("Queue is full: {0}")]
     QueueFull(String),
@@ -78,6 +82,7 @@ impl JobError {
             Self::NotFound(_) => "not_found",
             Self::InvalidState { .. } => "invalid_state",
             Self::QueueFull(_) => "queue_full",
+            Self::Duplicate(_) => "duplicate",
             Self::Worker(_) => "worker",
             Self::Scheduler(_) => "scheduler",
             Self::Configuration(_) => "configuration",

@@ -1,8 +1,10 @@
 //! Redis-backed job queue implementation.
 
 mod queue;
+mod scheduler_store;
 
 pub use queue::RedisJobQueue;
+pub use scheduler_store::RedisSchedulerStore;
 
 use crate::config::RedisConfig;
 use crate::error::{JobError, JobResult};

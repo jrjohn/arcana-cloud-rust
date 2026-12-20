@@ -60,8 +60,7 @@ impl MemoryQueue {
 
 #[async_trait]
 impl JobQueue for MemoryQueue {
-    async fn enqueue_with<J: Job>(&self, queued: QueuedJob<J>) -> JobResult<JobId> {
-        let data = queued.build()?;
+    async fn enqueue_data(&self, data: JobData) -> JobResult<JobId> {
         let id = data.id.clone();
         self.pending.lock().unwrap().push_back(data);
         Ok(id)
