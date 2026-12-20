@@ -3,9 +3,9 @@
 use super::{redis_index, redis_range_end, RedisKeys};
 use crate::config::JobsConfig;
 use crate::error::{JobError, JobResult};
-use crate::job::{Job, JobData, JobId, JobInfo};
+use crate::job::{JobData, JobId, JobInfo};
 use crate::metrics::JobMetrics;
-use crate::queue::{JobQueue, Priority, QueuedJob};
+use crate::queue::{JobQueue, Priority};
 use crate::retry::RetryPolicy;
 use async_trait::async_trait;
 use chrono::{Duration as ChronoDuration, Utc};
@@ -146,28 +146,28 @@ impl RedisJobQueue {
 
 #[async_trait]
 impl JobQueue for RedisJobQueue {
-    async fn enqueue_with<J: Job>(&self, queued: QueuedJob<J>) -> JobResult<JobId> {
-        let job_data = queued.build()?;
+    async fn enqueue_data(&self, job_data: JobData) -> JobResult<JobId> {
         let job_id = job_data.id.clone();
         let job_json = job_data.to_json()?;
 
         let mut conn = self.conn().await?;
 
-        // Check uniqueness if enabled
+        // Claim the unique key atomically (SET NX EX): a separate EXISTS + SET
+        // lets two producers both see "free" and both enqueue.
         if let Some(unique_key) = &job_data.unique_key {
-            let unique_redis_key = self.keys.unique(unique_key);
-            let exists: bool = conn.exists(&unique_redis_key).await?;
-
-            if exists {
-                return Err(JobError::QueueFull(format!(
-                    "Duplicate job with unique key: {unique_key}"
+            let claimed: Option<String> = redis::cmd("SET")
+                .arg(self.keys.unique(unique_key))
+                .arg(job_id.as_str())
+                .arg("NX")
+                .arg("EX")
+                .arg(job_data.unique_ttl_secs.max(1))
+                .query_async(&mut *conn)
+                .await?;
+            if claimed.is_none() {
+                return Err(JobError::Duplicate(format!(
+                    "a job with unique key '{unique_key}' is already queued"
                 )));
             }
-
-            // Set unique key with TTL
-            let _: () = conn
-                .set_ex(&unique_redis_key, job_id.as_str(), 3600)
-                .await?;
         }
 
         // Store job data

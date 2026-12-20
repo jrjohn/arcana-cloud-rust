@@ -66,6 +66,10 @@ render_timeout_ms = 5000
 # process also hosts an embedded worker and scheduler, so a stack without
 # Redis still starts. Set ARCANA_JOBS__ENABLED=true to turn it on.
 enabled = false
+# "redis" (shared by every replica; required by the worker/scheduler layers) or
+# "memory" (single container without Redis; queued jobs are lost on restart).
+# ARCANA_JOBS__BACKEND=memory
+backend = "redis"
 
 [jobs.redis]
 url = "redis://localhost:6379"
@@ -86,6 +90,10 @@ heartbeat_interval_secs = 30
 enabled = true
 check_interval_secs = 30
 leader_ttl_secs = 60
+# Built-in cron job: purge completed-job records older than jobs.queue.retention_secs.
+# ARCANA_JOBS__SCHEDULER__PURGE_COMPLETED_ENABLED=false turns it off.
+purge_completed_enabled = true
+purge_completed_cron = "0 0 * * * *"
 
 [observability]
 log_level = "debug"

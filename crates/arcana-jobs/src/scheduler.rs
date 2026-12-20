@@ -4,12 +4,12 @@ use crate::config::SchedulerConfig;
 use crate::error::{JobError, JobResult};
 use crate::job::{Job, JobData};
 use crate::queue::JobQueue;
-use crate::redis::RedisKeys;
+use crate::redis::RedisSchedulerStore;
+use crate::scheduler_store::SchedulerStore;
 use chrono::{DateTime, Utc};
 use cron::Schedule;
 use deadpool_redis::Pool;
 use parking_lot::RwLock;
-use redis::AsyncCommands;
 use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -140,22 +140,22 @@ pub struct SchedulerStats {
 }
 
 /// Distributed cron scheduler with leader election.
+///
+/// Every replica runs the loop, but only the one holding the leader lock in
+/// its [`SchedulerStore`] enqueues cron jobs, so a job fires once per slot no
+/// matter how many scheduler replicas are up.
 pub struct Scheduler<Q: JobQueue> {
-    /// Unique scheduler ID.
+    /// Unique scheduler ID (the leader-lock owner value).
     id: String,
 
-    /// Redis connection pool.
-    pool: Pool,
+    /// Leader lock and last-run bookkeeping.
+    store: Arc<dyn SchedulerStore>,
 
-    /// Job queue (will be used for enqueuing scheduled jobs).
-    #[allow(dead_code)]
+    /// Queue cron jobs are enqueued on.
     queue: Arc<Q>,
 
     /// Scheduler configuration.
     config: SchedulerConfig,
-
-    /// Redis keys.
-    keys: RedisKeys,
 
     /// Registered scheduled jobs.
     jobs: Arc<RwLock<HashMap<String, ScheduledJob>>>,
@@ -174,17 +174,20 @@ pub struct Scheduler<Q: JobQueue> {
 }
 
 impl<Q: JobQueue + 'static> Scheduler<Q> {
-    /// Create a new scheduler.
+    /// Create a scheduler whose leader lock lives in Redis.
     pub fn new(pool: Pool, queue: Arc<Q>, config: SchedulerConfig) -> Self {
-        let (shutdown_tx, _) = broadcast::channel(1);
-        let keys = RedisKeys::new(&config.key_prefix);
+        let store = Arc::new(RedisSchedulerStore::new(pool, &config.key_prefix));
+        Self::with_store(store, queue, config)
+    }
 
+    /// Create a scheduler on an explicit [`SchedulerStore`].
+    pub fn with_store(store: Arc<dyn SchedulerStore>, queue: Arc<Q>, config: SchedulerConfig) -> Self {
+        let (shutdown_tx, _) = broadcast::channel(1);
         Self {
             id: format!("scheduler-{}", Uuid::new_v4()),
-            pool,
+            store,
             queue,
             config,
-            keys,
             jobs: Arc::new(RwLock::new(HashMap::new())),
             shutdown_tx,
             running: Arc::new(AtomicBool::new(false)),
@@ -235,69 +238,41 @@ impl<Q: JobQueue + 'static> Scheduler<Q> {
         &self.id
     }
 
-    /// Try to acquire leadership.
-    async fn try_acquire_leadership(&self) -> JobResult<bool> {
-        let mut conn = self.pool.get().await?;
-        let lock_key = self.keys.scheduler_lock();
-        let ttl_secs = i64::try_from(self.config.leader_ttl_secs).unwrap_or(i64::MAX);
-
-        // Try to set lock with NX (only if not exists)
-        let result: Option<String> = redis::cmd("SET")
-            .arg(&lock_key)
-            .arg(&self.id)
-            .arg("NX")
-            .arg("EX")
-            .arg(ttl_secs)
-            .query_async(&mut *conn)
-            .await?;
-
-        if result.is_some() {
-            // We acquired the lock
-            self.is_leader.store(true, Ordering::SeqCst);
+    /// Try to acquire (or keep) leadership.
+    async fn refresh_leadership(&self) -> JobResult<bool> {
+        let ttl = Duration::from_secs(self.config.leader_ttl_secs);
+        let leader = self.store.try_acquire_leadership(&self.id, ttl).await?;
+        let was = self.is_leader.swap(leader, Ordering::SeqCst);
+        if leader && !was {
             info!(scheduler_id = %self.id, "Acquired scheduler leadership");
-            return Ok(true);
         }
-
-        // Check if we already own the lock
-        let current_leader: Option<String> = conn.get(&lock_key).await?;
-        if current_leader.as_ref() == Some(&self.id) {
-            // Refresh our lock
-            let _: () = conn.expire(&lock_key, ttl_secs).await?;
-            return Ok(true);
-        }
-
-        self.is_leader.store(false, Ordering::SeqCst);
-        Ok(false)
+        Ok(leader)
     }
 
     /// Release leadership.
     async fn release_leadership(&self) -> JobResult<()> {
-        if !self.is_leader.load(Ordering::SeqCst) {
+        if !self.is_leader.swap(false, Ordering::SeqCst) {
             return Ok(());
         }
-
-        let mut conn = self.pool.get().await?;
-        let lock_key = self.keys.scheduler_lock();
-
-        // Only delete if we own the lock
-        let lua_script = r#"
-            if redis.call("get", KEYS[1]) == ARGV[1] then
-                return redis.call("del", KEYS[1])
-            else
-                return 0
-            end
-        "#;
-
-        let _: i32 = redis::Script::new(lua_script)
-            .key(&lock_key)
-            .arg(&self.id)
-            .invoke_async(&mut *conn)
-            .await?;
-
-        self.is_leader.store(false, Ordering::SeqCst);
+        self.store.release_leadership(&self.id).await?;
         info!(scheduler_id = %self.id, "Released scheduler leadership");
-
         Ok(())
+    }
+
+    /// One scheduling pass: refresh leadership, then -- only if this instance
+    /// is the leader -- enqueue every cron job whose slot has come.
+    ///
+    /// Returns how many cron jobs were enqueued.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error if leadership or last-run state cannot be
+    /// read or written.
+    pub async fn run_once(&self) -> JobResult<usize> {
+        if !self.refresh_leadership().await? {
+            return Ok(0);
+        }
+        self.check_and_enqueue_jobs().await
     }
 
     /// Start the scheduler.
@@ -320,9 +295,9 @@ impl<Q: JobQueue + 'static> Scheduler<Q> {
         );
 
         let mut shutdown_rx = self.shutdown_tx.subscribe();
-        let mut poll_interval = interval(Duration::from_secs(self.config.poll_interval_secs));
+        let mut poll_interval = interval(Duration::from_secs(self.config.poll_interval_secs.max(1)));
         let mut leader_check_interval = interval(Duration::from_secs(
-            self.config.leader_check_interval_secs,
+            self.config.leader_check_interval_secs.max(1),
         ));
 
         loop {
@@ -333,24 +308,20 @@ impl<Q: JobQueue + 'static> Scheduler<Q> {
                 }
 
                 _ = leader_check_interval.tick() => {
-                    // Try to acquire or maintain leadership
-                    if let Err(e) = self.try_acquire_leadership().await {
+                    if let Err(e) = self.refresh_leadership().await {
+                        self.is_leader.store(false, Ordering::SeqCst);
                         error!(error = %e, "Failed to check leadership");
                     }
                 }
 
                 _ = poll_interval.tick() => {
-                    // Only run jobs if we are the leader
-                    if self.is_leader.load(Ordering::SeqCst) {
-                        if let Err(e) = self.check_and_enqueue_jobs().await {
-                            error!(error = %e, "Failed to check scheduled jobs");
-                        }
+                    if let Err(e) = self.run_once().await {
+                        error!(error = %e, "Failed to check scheduled jobs");
                     }
                 }
             }
         }
 
-        // Release leadership on shutdown
         if let Err(e) = self.release_leadership().await {
             warn!(error = %e, "Failed to release leadership on shutdown");
         }
@@ -367,127 +338,57 @@ impl<Q: JobQueue + 'static> Scheduler<Q> {
         let _ = self.shutdown_tx.send(());
     }
 
-    /// Check scheduled jobs and enqueue those due for execution.
-    async fn check_and_enqueue_jobs(&self) -> JobResult<()> { // NOSONAR - complex scheduling logic
+    /// Enqueue the cron jobs whose next slot after their last run has passed.
+    async fn check_and_enqueue_jobs(&self) -> JobResult<usize> {
         let now = Utc::now();
-        let mut conn = self.pool.get().await?;
 
-        // Snapshot the registry first: the loop below awaits on Redis, and the
-        // registry guard is a parking_lot lock that must never be held across
-        // an await -- doing so both deadlocks under contention and makes this
-        // future non-Send, which prevents the scheduler from being spawned.
+        // Snapshot the registry first: the parking_lot guard must never be
+        // held across an await (deadlock + a non-Send future).
         let enabled_jobs: Vec<ScheduledJob> = {
             let jobs = self.jobs.read();
             jobs.values().filter(|job| job.enabled).cloned().collect()
         };
 
-        let jobs_to_run: Vec<(String, JobData)> = {
-            let mut to_run = Vec::new();
-
-            for scheduled_job in &enabled_jobs {
-                let name = &scheduled_job.name;
-
-                // Check last run time from Redis
-                let last_run_key = format!("{}:last_run:{}", self.keys.scheduled(), name);
-                let last_run: Option<String> = conn.get(&last_run_key).await?;
-
-                let should_run = match last_run {
-                    Some(last_run_str) => {
-                        if let Ok(last_run_time) = DateTime::parse_from_rfc3339(&last_run_str) {
-                            // Check if next scheduled time after last run has passed
-                            if let Some(next_run) = scheduled_job.next_run_from(last_run_time.into()) {
-                                next_run <= now
-                            } else {
-                                false
-                            }
-                        } else {
-                            true // Invalid last run time, run anyway
-                        }
-                    }
-                    None => {
-                        // Never run before, check if we should run now
-                        true
-                    }
-                };
-
-                if should_run {
-                    match scheduled_job.create_job_data() {
-                        Ok(job_data) => {
-                            to_run.push((name.clone(), job_data));
-                        }
-                        Err(e) => {
-                            error!(
-                                job_name = %name,
-                                error = %e,
-                                "Failed to create job data for scheduled job"
-                            );
-                        }
-                    }
-                }
+        let mut enqueued = 0;
+        for scheduled_job in &enabled_jobs {
+            let name = &scheduled_job.name;
+            let due = match self.store.last_run(name).await? {
+                Some(last) => scheduled_job.next_run_from(last).is_some_and(|next| next <= now),
+                None => true,
+            };
+            if !due {
+                continue;
             }
 
-            to_run
-        };
+            let job_data = match scheduled_job.create_job_data() {
+                Ok(data) => data,
+                Err(e) => {
+                    error!(job_name = %name, error = %e, "Failed to create job data for scheduled job");
+                    continue;
+                }
+            };
 
-        // Enqueue jobs outside of the lock
-        for (name, job_data) in jobs_to_run {
-            // Update last run time first (to prevent duplicate runs)
-            let last_run_key = format!("{}:last_run:{}", self.keys.scheduled(), name);
-            let _: () = conn.set(&last_run_key, now.to_rfc3339()).await?;
-
-            // Enqueue the job
-            match self.enqueue_job_data(job_data.clone()).await {
+            // Record the slot first so a slow enqueue cannot fire it twice.
+            self.store.set_last_run(name, now).await?;
+            match self.queue.enqueue_data(job_data).await {
                 Ok(job_id) => {
-                    debug!(
-                        job_name = %name,
-                        job_id = %job_id,
-                        "Enqueued scheduled job"
-                    );
+                    debug!(job_name = %name, job_id = %job_id, "Enqueued scheduled job");
                     self.jobs_executed.fetch_add(1, Ordering::Relaxed);
+                    enqueued += 1;
+                }
+                Err(JobError::Duplicate(reason)) => {
+                    // The previous run is still queued or running: skipping
+                    // this slot is the point of giving the job a unique key.
+                    debug!(job_name = %name, %reason, "Scheduled job still pending; slot skipped");
                 }
                 Err(e) => {
-                    error!(
-                        job_name = %name,
-                        error = %e,
-                        "Failed to enqueue scheduled job"
-                    );
-                    // Reset last run time on failure
-                    let _: () = conn.del(&last_run_key).await?;
+                    error!(job_name = %name, error = %e, "Failed to enqueue scheduled job");
+                    self.store.clear_last_run(name).await?;
                 }
             }
         }
 
-        Ok(())
-    }
-
-    /// Enqueue job data directly.
-    async fn enqueue_job_data(&self, job_data: JobData) -> JobResult<String> {
-        let mut conn = self.pool.get().await?;
-
-        let job_id_str = job_data.id.as_str();
-
-        // Store job data
-        let job_key = format!("{}:{}", self.keys.job(job_id_str), "data");
-        let serialized = serde_json::to_string(&job_data)?;
-        let _: () = conn.set(&job_key, &serialized).await?;
-
-        // Add to queue
-        let queue_key = self.keys.priority_queue(&job_data.queue);
-        let score = Self::calculate_priority_score(&job_data);
-        let _: () = conn.zadd(&queue_key, job_id_str, score).await?;
-
-        Ok(job_id_str.to_string())
-    }
-
-    /// Calculate priority score for sorted set ordering.
-    #[allow(
-        clippy::cast_precision_loss,
-        reason = "Redis sorted-set scores are f64; millisecond timestamps stay exact up to 2^53 ms"
-    )]
-    fn calculate_priority_score(job_data: &JobData) -> f64 {
-        let priority_weight = -f64::from(job_data.priority) * 1_000_000_000_000.0;
-        let time_weight = job_data.scheduled_at.timestamp_millis() as f64;
-        priority_weight + time_weight
+        Ok(enqueued)
     }
 
     /// Get scheduler statistics.
@@ -498,7 +399,7 @@ impl<Q: JobQueue + 'static> Scheduler<Q> {
             is_leader: self.is_leader.load(Ordering::SeqCst),
             scheduled_jobs: self.jobs.read().len(),
             jobs_executed: self.jobs_executed.load(Ordering::Relaxed),
-            last_election: None, // TODO: Track this
+            last_election: None,
         }
     }
 
@@ -545,10 +446,8 @@ impl<Q: JobQueue + 'static> Scheduler<Q> {
     /// # Errors
     ///
     /// - [`JobError::NotFound`] if no scheduled job is registered as `name`.
-    /// - [`JobError::Serialization`] if the job data cannot be created or
-    ///   serialized.
-    /// - [`JobError::Pool`] / [`JobError::Redis`] if storing or enqueueing the
-    ///   job in Redis fails.
+    /// - [`JobError::Serialization`] if the job data cannot be created.
+    /// - Any error the queue returns from [`JobQueue::enqueue_data`].
     pub async fn trigger_job(&self, name: &str) -> JobResult<String> {
         let job_data = {
             let jobs = self.jobs.read();
@@ -559,7 +458,7 @@ impl<Q: JobQueue + 'static> Scheduler<Q> {
             scheduled_job.create_job_data()?
         };
 
-        self.enqueue_job_data(job_data).await
+        Ok(self.queue.enqueue_data(job_data).await?.to_string())
     }
 }
 
@@ -657,5 +556,95 @@ mod tests {
         let next = scheduled.next_run_from(now);
         assert!(next.is_some());
         assert!(next.unwrap() > now);
+    }
+
+    mod leader_election {
+        use super::super::*;
+        use crate::config::JobsConfig;
+        use crate::maintenance::{schedule_maintenance_jobs, PurgeCompletedJobs, PURGE_COMPLETED_SCHEDULE};
+        use crate::memory::{InMemoryJobQueue, InMemorySchedulerStore};
+        use async_trait::async_trait;
+
+        /// Lock the test grants or denies; last runs kept in memory.
+        struct FakeLock {
+            grant: AtomicBool,
+            inner: InMemorySchedulerStore,
+        }
+
+        #[async_trait]
+        impl SchedulerStore for FakeLock {
+            async fn try_acquire_leadership(&self, _owner: &str, _ttl: Duration) -> JobResult<bool> {
+                Ok(self.grant.load(Ordering::SeqCst))
+            }
+            async fn release_leadership(&self, _owner: &str) -> JobResult<()> {
+                Ok(())
+            }
+            async fn last_run(&self, name: &str) -> JobResult<Option<DateTime<Utc>>> {
+                self.inner.last_run(name).await
+            }
+            async fn set_last_run(&self, name: &str, at: DateTime<Utc>) -> JobResult<()> {
+                self.inner.set_last_run(name, at).await
+            }
+            async fn clear_last_run(&self, name: &str) -> JobResult<()> {
+                self.inner.clear_last_run(name).await
+            }
+        }
+
+        fn setup(grant: bool) -> (Arc<FakeLock>, Arc<InMemoryJobQueue>, Scheduler<InMemoryJobQueue>) {
+            let config = JobsConfig::default();
+            let lock = Arc::new(FakeLock { grant: AtomicBool::new(grant), inner: InMemorySchedulerStore::new() });
+            let queue = Arc::new(InMemoryJobQueue::new(&config));
+            let scheduler = Scheduler::with_store(lock.clone(), queue.clone(), config.scheduler.clone());
+            schedule_maintenance_jobs(&scheduler, &config).unwrap();
+            (lock, queue, scheduler)
+        }
+
+        #[tokio::test]
+        async fn only_the_leader_enqueues_the_registered_cron_job() {
+            let (_lock, queue, follower) = setup(false);
+            assert_eq!(follower.run_once().await.unwrap(), 0);
+            assert!(!follower.is_leader());
+            assert_eq!(queue.queue_length("default").await.unwrap(), 0);
+
+            // Control: same registry, lock granted.
+            let (_lock, queue, leader) = setup(true);
+            assert_eq!(leader.run_once().await.unwrap(), 1);
+            assert!(leader.is_leader());
+            let job = queue.dequeue(&["default"], "w").await.unwrap().unwrap();
+            assert_eq!(job.name, <PurgeCompletedJobs as Job>::NAME);
+            assert_eq!(
+                job.deserialize::<PurgeCompletedJobs>().unwrap().older_than_secs,
+                JobsConfig::default().queue.retention_secs
+            );
+        }
+
+        #[tokio::test]
+        async fn losing_the_lock_stops_enqueueing() {
+            let (lock, _queue, scheduler) = setup(true);
+            assert_eq!(scheduler.run_once().await.unwrap(), 1);
+            lock.grant.store(false, Ordering::SeqCst);
+            lock.inner.clear_last_run(PURGE_COMPLETED_SCHEDULE).await.unwrap(); // slot due again
+            assert_eq!(scheduler.run_once().await.unwrap(), 0);
+            assert!(!scheduler.is_leader());
+        }
+
+        #[tokio::test]
+        async fn a_slot_fires_once_until_the_next_cron_time() {
+            let (_lock, queue, scheduler) = setup(true);
+            assert_eq!(scheduler.run_once().await.unwrap(), 1);
+            assert_eq!(scheduler.run_once().await.unwrap(), 0, "hourly job not due again");
+            assert_eq!(queue.queue_length("default").await.unwrap(), 1);
+        }
+
+        #[tokio::test]
+        async fn disabled_purge_registers_nothing() {
+            let mut config = JobsConfig::default();
+            config.scheduler.purge_completed_enabled = false;
+            let queue = Arc::new(InMemoryJobQueue::new(&config));
+            let scheduler = Scheduler::with_store(Arc::new(InMemorySchedulerStore::new()), queue, config.scheduler.clone());
+            schedule_maintenance_jobs(&scheduler, &config).unwrap();
+            assert!(scheduler.list_jobs().is_empty());
+            assert_eq!(scheduler.run_once().await.unwrap(), 0);
+        }
     }
 }

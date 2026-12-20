@@ -462,10 +462,12 @@ flowchart TB
 | **Priority Queues** | 4 levels: Critical > High > Normal > Low |
 | **Retry Policies** | Exponential, linear, fixed backoff |
 | **Dead Letter Queue** | Automatic DLQ for exhausted retries |
-| **Delayed Jobs** | **Experimental:** `enqueue_delayed` exists, no caller or test yet |
-| **Cron Scheduling** | **Experimental:** leader election runs, but no cron jobs are registered |
-| **Deduplication** | **Experimental:** unique keys are checked on enqueue (TTL fixed at 1 h), no test yet |
-| **Job Timeout** | Worker-wide timeout (per-job timeout **Experimental**) |
+| **Delayed Jobs** | `enqueue_delayed` / `enqueue_at` hold a job until it is due; retry backoff uses the same path |
+| **Cron Scheduling** | Only the elected leader enqueues; built-in hourly purge of completed jobs older than `jobs.queue.retention_secs` (`jobs.scheduler.purge_completed_*`) |
+| **Deduplication** | A second enqueue with a held unique key is refused (`JobError::Duplicate`) until the first completes or `Job::unique_ttl` expires |
+| **Job Timeout** | Per-job `TIMEOUT_SECS`, capped by the worker-wide `job_timeout_secs` |
+| **Queue Backends** | `jobs.backend = "redis"` (default, shared by all replicas) or `"memory"` (single container without Redis; jobs lost on restart) |
+| **Redis-backed delay / dedup / leader lock** | **Experimental:** same contract, implemented with `ZADD`/`SET NX EX`, but CI has no Redis so this path is not exercised by a test |
 | **Prometheus Metrics** | Worker pool records dequeued / completed / failed / timed-out counters and job duration on `/metrics` |
 
 ### Defining a Job
@@ -574,6 +576,8 @@ scheduler.schedule(
 // Start scheduler (with leader election)
 scheduler.start().await?;
 ```
+
+The server registers one cron job itself: `purge-completed-jobs` (hourly, `jobs.scheduler.purge_completed_cron`) deletes completed-job records older than `jobs.queue.retention_secs`. It has a unique key, so a slot that fires while the previous purge is still queued is skipped. Turn it off with `ARCANA_JOBS__SCHEDULER__PURGE_COMPLETED_ENABLED=false`.
 
 ### Job Queue REST API
 

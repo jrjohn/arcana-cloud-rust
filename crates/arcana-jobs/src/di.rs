@@ -198,6 +198,7 @@ impl JobQueueInterface for JobQueueService {
                 tags: info.tags,
                 retry_policy: None,
                 unique_key: None,
+                unique_ttl_secs: 3600,
                 last_error: None,
             };
             self.redis_queue.retry(&job_data).await

@@ -16,6 +16,15 @@ pub struct JobsConfig {
     #[serde(default)]
     pub enabled: bool,
 
+    /// Where queued jobs live.
+    ///
+    /// `redis` (default) is shared by every replica and is the only backend the
+    /// dedicated `worker` / `scheduler` roles accept. `memory` keeps jobs in
+    /// this process only -- for a single-container deployment without Redis;
+    /// queued jobs are lost on restart.
+    #[serde(default)]
+    pub backend: JobsBackend,
+
     /// Redis connection configuration.
     #[serde(default)]
     pub redis: RedisConfig,
@@ -33,6 +42,17 @@ pub struct JobsConfig {
     pub scheduler: SchedulerConfig,
 }
 
+
+/// Job queue storage backend (`jobs.backend`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum JobsBackend {
+    /// Redis, shared across processes.
+    #[default]
+    Redis,
+    /// In-process memory, single process only.
+    Memory,
+}
 
 /// Redis connection configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -300,6 +320,15 @@ pub struct SchedulerConfig {
     /// Key prefix for scheduler keys.
     #[serde(default = "default_scheduler_key_prefix")]
     pub key_prefix: String,
+
+    /// Register the built-in cron job that purges completed-job records older
+    /// than `jobs.queue.retention_secs`.
+    #[serde(default = "default_purge_completed_enabled")]
+    pub purge_completed_enabled: bool,
+
+    /// Cron expression (with seconds) for the completed-job purge.
+    #[serde(default = "default_purge_completed_cron")]
+    pub purge_completed_cron: String,
 }
 
 impl Default for SchedulerConfig {
@@ -311,8 +340,18 @@ impl Default for SchedulerConfig {
             leader_check_interval_secs: default_leader_check_interval(),
             leader_ttl_secs: default_leader_ttl(),
             key_prefix: default_scheduler_key_prefix(),
+            purge_completed_enabled: default_purge_completed_enabled(),
+            purge_completed_cron: default_purge_completed_cron(),
         }
     }
+}
+
+fn default_purge_completed_enabled() -> bool {
+    true
+}
+
+fn default_purge_completed_cron() -> String {
+    "0 0 * * * *".to_string() // hourly
 }
 
 fn default_scheduler_enabled() -> bool {
@@ -757,6 +796,43 @@ mod tests {
         assert_eq!(cfg.worker.job_timeout_secs, 60);
         assert_eq!(cfg.queue.max_size, 1000);
         assert!(!cfg.scheduler.enabled);
+    }
+
+    #[tokio::test]
+    async fn backend_and_purge_switch_are_overridable_from_the_environment() {
+        let dir = std::env::temp_dir().join(format!("arcana-jobs-env-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let shipped = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/default.toml");
+        std::fs::copy(&shipped, dir.join("default.toml")).unwrap();
+        std::fs::write(
+            dir.join("local.toml"),
+            "[security]\njwt_secret = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n",
+        )
+        .unwrap();
+
+        let load = || async {
+            arcana_config::ConfigLoader::new(dir.to_string_lossy().into_owned())
+                .unwrap()
+                .section::<JobsConfig>("jobs")
+                .await
+                .unwrap()
+                .unwrap()
+        };
+
+        // Control: shipped defaults.
+        let shipped = load().await;
+        assert_eq!(shipped.backend, JobsBackend::Redis);
+        assert!(shipped.scheduler.purge_completed_enabled);
+
+        std::env::set_var("ARCANA_JOBS__BACKEND", "memory");
+        std::env::set_var("ARCANA_JOBS__SCHEDULER__PURGE_COMPLETED_ENABLED", "false");
+        let overridden = load().await;
+        std::env::remove_var("ARCANA_JOBS__BACKEND");
+        std::env::remove_var("ARCANA_JOBS__SCHEDULER__PURGE_COMPLETED_ENABLED");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(overridden.backend, JobsBackend::Memory);
+        assert!(!overridden.scheduler.purge_completed_enabled);
     }
 }
 
