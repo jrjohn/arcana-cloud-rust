@@ -4,6 +4,7 @@ use super::{redis_index, redis_range_end, RedisKeys};
 use crate::config::JobsConfig;
 use crate::error::{JobError, JobResult};
 use crate::job::{Job, JobData, JobId, JobInfo};
+use crate::metrics::JobMetrics;
 use crate::queue::{JobQueue, Priority, QueuedJob};
 use crate::retry::RetryPolicy;
 use async_trait::async_trait;
@@ -206,6 +207,11 @@ impl JobQueue for RedisJobQueue {
             );
         }
 
+        JobMetrics::job_enqueued(
+            &job_data.queue,
+            &job_data.name,
+            &format!("{:?}", Priority::from(job_data.priority)),
+        );
         Ok(job_id)
     }
 
@@ -321,8 +327,10 @@ impl JobQueue for RedisJobQueue {
 
             if should_retry {
                 self.retry(&job_data).await?;
+                JobMetrics::job_retried(&job_data.queue, &job_data.name, job_data.attempt);
             } else {
                 self.dead_letter(&job_data, error).await?;
+                JobMetrics::job_dead_lettered(&job_data.queue, &job_data.name, error.metric_label());
             }
 
             // Remove from active

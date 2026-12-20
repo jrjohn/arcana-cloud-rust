@@ -5,15 +5,17 @@ use arcana_proto::{auth, user};
 use crate::services::{AuthGrpcService, UserGrpcService};
 use arcana_proto::internal_auth::InternalAuth;
 use arcana_proto::tls::TlsConfigBuilder;
-use crate::interceptors::require_jwt_interceptor;
+use crate::interceptors::{require_jwt_interceptor, RateLimitLayer};
 use arcana_security::TokenProvider;
-use arcana_config::{SecurityConfig, ServerConfig};
+use arcana_config::{RateLimitConfig, SecurityConfig, ServerConfig};
+use arcana_resilience::RateLimiter;
 use arcana_core::ArcanaResult;
 use arcana_service::{AuthService, UserService};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tonic::service::interceptor::InterceptedService;
 use tonic::transport::{Server, ServerTlsConfig};
+use tokio_stream::wrappers::TcpListenerStream;
 use tracing::info;
 
 /// Credentials the gRPC server checks on incoming calls.
@@ -41,6 +43,7 @@ pub struct GrpcServer {
     auth_service: Arc<dyn AuthService>,
     tls_config: Option<ServerTlsConfig>,
     auth: GrpcAuth,
+    rate_limiter: Option<RateLimiter>,
 }
 
 impl GrpcServer {
@@ -65,6 +68,7 @@ impl GrpcServer {
             auth_service,
             tls_config: None,
             auth,
+            rate_limiter: None,
         })
     }
 
@@ -96,7 +100,16 @@ impl GrpcServer {
             auth_service,
             tls_config,
             auth,
+            rate_limiter: None,
         })
+    }
+
+    /// Applies inbound rate limiting from `[rate_limit]` to every service
+    /// except health (`RESOURCE_EXHAUSTED` once the bucket is empty).
+    #[must_use]
+    pub fn with_rate_limit(mut self, config: &RateLimitConfig) -> Self {
+        self.rate_limiter = RateLimiter::from_config(config);
+        self
     }
 
     /// Starts the gRPC server.
@@ -106,8 +119,26 @@ impl GrpcServer {
     /// Returns `ArcanaError::Configuration` if the TLS configuration cannot be applied, and
     /// `ArcanaError::Internal` if the server fails to bind or terminates with a transport error.
     pub async fn serve(self) -> ArcanaResult<()> {
+        let listener = tokio::net::TcpListener::bind(self.addr)
+            .await
+            .map_err(|e| arcana_core::ArcanaError::Internal(format!("Failed to bind gRPC: {e}")))?;
+        self.serve_with_listener(listener).await
+    }
+
+    /// Serves on an already-bound listener (lets tests use an ephemeral port).
+    ///
+    /// # Errors
+    ///
+    /// Returns `ArcanaError::Configuration` if the TLS configuration cannot be applied, and
+    /// `ArcanaError::Internal` if the server terminates with a transport error.
+    pub async fn serve_with_listener(self, listener: tokio::net::TcpListener) -> ArcanaResult<()> {
         let tls_status = if self.tls_config.is_some() { "with TLS" } else { "without TLS" };
-        info!("Starting gRPC server on {} {}", self.addr, tls_status);
+        info!(
+            "Starting gRPC server on {} {} (rate limit {})",
+            self.addr,
+            tls_status,
+            if self.rate_limiter.is_some() { "on" } else { "off" }
+        );
 
         // Create service implementations
         let user_grpc_service = UserGrpcService::new(self.user_service);
@@ -126,6 +157,7 @@ impl GrpcServer {
         let jwt = require_jwt_interceptor(self.auth.token_provider);
 
         builder
+            .layer(RateLimitLayer::new(self.rate_limiter))
             .add_service(health_server())
             .add_service(user::user_service_server::UserServiceServer::with_interceptor(
                 user_grpc_service,
@@ -137,7 +169,7 @@ impl GrpcServer {
             ))
             .add_service(InterceptedService::new(job_queue_server(), jwt))
             .add_service(InterceptedService::new(worker_server(), internal))
-            .serve(self.addr)
+            .serve_with_incoming(TcpListenerStream::new(listener))
             .await
             .map_err(|e| arcana_core::ArcanaError::Internal(format!("gRPC server error: {e}")))?;
 

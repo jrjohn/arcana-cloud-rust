@@ -66,6 +66,26 @@ pub enum JobError {
 }
 
 impl JobError {
+    /// Low-cardinality label for the `error_type` metric dimension.
+    #[must_use]
+    pub const fn metric_label(&self) -> &'static str {
+        match self {
+            Self::ExecutionFailed(_) => "execution_failed",
+            Self::Cancelled => "cancelled",
+            Self::Timeout(_) => "timeout",
+            Self::Serialization(_) => "serialization",
+            Self::Redis(_) | Self::Pool(_) => "redis",
+            Self::NotFound(_) => "not_found",
+            Self::InvalidState { .. } => "invalid_state",
+            Self::QueueFull(_) => "queue_full",
+            Self::Worker(_) => "worker",
+            Self::Scheduler(_) => "scheduler",
+            Self::Configuration(_) => "configuration",
+            Self::MaxRetriesExceeded { .. } => "max_retries_exceeded",
+            Self::Internal(_) => "internal",
+        }
+    }
+
     /// Returns true if this error is retryable.
     #[must_use]
     pub fn is_retryable(&self) -> bool {

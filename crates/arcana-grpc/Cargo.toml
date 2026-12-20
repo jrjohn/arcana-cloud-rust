@@ -13,6 +13,7 @@ arcana-config.workspace = true
 arcana-jobs.workspace = true
 arcana-security.workspace = true
 arcana-service.workspace = true
+arcana-resilience.workspace = true
 tonic.workspace = true
 tonic-prost.workspace = true
 prost.workspace = true
@@ -22,7 +23,8 @@ uuid.workspace = true
 chrono.workspace = true
 tracing.workspace = true
 tokio = { workspace = true, features = ["sync"] }
-tokio-stream = "0.1"
+tokio-stream = { version = "0.1", features = ["net"] }
+tower.workspace = true
 async-trait.workspace = true
 reqwest = { version = "0.13", features = ["json", "query"] }
 shaku.workspace = true

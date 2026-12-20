@@ -3,6 +3,7 @@
 use crate::config::WorkerConfig;
 use crate::error::{JobError, JobResult};
 use crate::job::{Job, JobContext, JobData};
+use crate::metrics::JobMetrics;
 use crate::queue::JobQueue;
 use async_trait::async_trait;
 use futures::future::BoxFuture;
@@ -212,7 +213,13 @@ impl<Q: JobQueue + 'static> WorkerPool<Q> {
                                 Ok(Some(job_data)) => {
                                     let job_id = job_data.id.clone();
                                     let job_name = job_data.name.clone();
+                                    let queue_name = job_data.queue.clone();
                                     let ctx = job_data.to_context(&worker_id);
+                                    let started = std::time::Instant::now();
+                                    JobMetrics::job_dequeued(&queue_name, &job_name);
+                                    if let Ok(waited) = (chrono::Utc::now() - job_data.scheduled_at).to_std() {
+                                        JobMetrics::job_wait_time(&queue_name, &job_name, waited);
+                                    }
 
                                     debug!(
                                         job_id = %job_id,
@@ -234,6 +241,7 @@ impl<Q: JobQueue + 'static> WorkerPool<Q> {
                                             format!("No handler for job type: {job_name}")
                                         )).await;
                                         jobs_failed.fetch_add(1, Ordering::Relaxed);
+                                        JobMetrics::job_failed(&queue_name, &job_name, "no_handler", started.elapsed());
                                         drop(permit);
                                         return;
                                     }
@@ -271,9 +279,11 @@ impl<Q: JobQueue + 'static> WorkerPool<Q> {
                                                 error!(job_id = %job_id, error = %e, "Failed to mark job as complete");
                                             }
                                             jobs_processed.fetch_add(1, Ordering::Relaxed);
+                                            JobMetrics::job_completed(&queue_name, &job_name, started.elapsed());
                                         }
                                         Ok(Err(e)) => {
                                             warn!(job_id = %job_id, error = %e, "Job execution failed");
+                                            JobMetrics::job_failed(&queue_name, &job_name, e.metric_label(), started.elapsed());
                                             if let Err(e) = queue.fail(&job_id, &e).await {
                                                 error!(job_id = %job_id, error = %e, "Failed to mark job as failed");
                                             }
@@ -282,6 +292,8 @@ impl<Q: JobQueue + 'static> WorkerPool<Q> {
                                         Err(_) => {
                                             warn!(job_id = %job_id, timeout_secs = ?job_timeout, "Job timed out");
                                             let error = JobError::Timeout(job_timeout.as_secs());
+                                            JobMetrics::job_timed_out(&queue_name, &job_name);
+                                            JobMetrics::job_failed(&queue_name, &job_name, error.metric_label(), started.elapsed());
                                             if let Err(e) = queue.fail(&job_id, &error).await {
                                                 error!(job_id = %job_id, error = %e, "Failed to mark job as timed out");
                                             }

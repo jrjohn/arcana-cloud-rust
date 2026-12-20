@@ -115,6 +115,7 @@ flowchart TB
     USER_SVC -.-> CB
     USER_SVC -.-> RETRY
     REST -.-> RATE
+    GRPC -.-> RATE
 
     style Client fill:#e0f2fe
     style Gateway fill:#fef3c7
@@ -160,11 +161,10 @@ mindmap
     Resilience
       Circuit Breaker
       Retry Policies
-      Rate Limiting (Experimental: library only, not on any request path)
+      Rate Limiting (REST /api/v1 + gRPC, 429 / RESOURCE_EXHAUSTED)
       Timeouts
     Deployment
       Monolithic
-      Layered HTTP (Experimental: falls back to gRPC)
       Layered gRPC
       Kubernetes
     Observability
@@ -177,14 +177,12 @@ mindmap
 
 ## Deployment Modes
 
-The framework supports 5 deployment configurations optimized for different scenarios:
+The framework supports 3 deployment configurations optimized for different scenarios:
 
 | Mode | Description | Use Case | Latency |
 |------|-------------|----------|---------|
 | **Monolithic** | All layers in single process | Development, small deployments | 0.5ms |
-| **Layered + HTTP** | **Experimental:** HTTP tier transport not implemented; this mode currently falls back to gRPC | Simple distributed | 2.8ms |
 | **Layered + gRPC** | High-performance tier communication | Production distributed | 1.2ms |
-| **Kubernetes + HTTP** | **Experimental:** same fallback to gRPC as Layered + HTTP | Cloud-native | 3.2ms |
 | **Kubernetes + gRPC** | K8s with gRPC (mTLS **Experimental**: not enabled at startup) | Production cloud | 1.5ms |
 
 ### Deployment Mode Comparison
@@ -249,6 +247,23 @@ circuit breaker ─► retry (exponential backoff, transient errors only) ─►
 | `open_duration_ms` / `half_open_requests` | 30000 / 2 |
 
 Fault-injection tests start a real tonic repository server in front of a scripted fake and drive the production client: `crates/arcana-repository/tests/remote_resilience.rs`, plus the DI-level test `crates/arcana-server/tests/distributed_resilience.rs`.
+
+---
+
+## Inbound Rate Limiting
+
+Every server instance runs one token bucket per protocol, built from `[rate_limit]`:
+
+- **REST**: wraps `/api/v1/*` (outermost, before auth); an empty bucket answers `429 Too Many Requests` with code `RATE_LIMIT_EXCEEDED`. `/health`, `/ready`, `/live`, Swagger and `/` are never limited.
+- **gRPC**: a tower layer in front of every service except the health service (`arcana.health.Health`); an empty bucket answers `RESOURCE_EXHAUSTED`.
+
+| Key (`[rate_limit]`, env `ARCANA_RATE_LIMIT__…`) | Default |
+|---|---|
+| `enabled` | true |
+| `requests_per_second` | 100 |
+| `burst` | 200 |
+
+Tests: `api_requests_over_quota_get_429_and_probes_are_not_limited` (`crates/arcana-rest/src/lib.rs`) and `grpc_calls_over_quota_get_resource_exhausted_and_health_is_not_limited` (`crates/arcana-grpc/src/lib.rs`, real tonic server), each with a disabled-config counterpart.
 
 ---
 
@@ -451,7 +466,7 @@ flowchart TB
 | **Cron Scheduling** | **Experimental:** leader election runs, but no cron jobs are registered |
 | **Deduplication** | **Experimental:** unique keys are checked on enqueue (TTL fixed at 1 h), no test yet |
 | **Job Timeout** | Worker-wide timeout (per-job timeout **Experimental**) |
-| **Prometheus Metrics** | **Experimental:** metrics registered, counters not yet recorded |
+| **Prometheus Metrics** | Worker pool records dequeued / completed / failed / timed-out counters and job duration on `/metrics` |
 
 ### Defining a Job
 
@@ -577,17 +592,20 @@ scheduler.start().await?;
 
 ### Job Queue Metrics
 
-| Metric | Type | Description |
-|--------|------|-------------|
-| `arcana_jobs_enqueued_total` | Counter | Jobs enqueued |
-| `arcana_jobs_completed_total` | Counter | Jobs completed |
-| `arcana_jobs_failed_total` | Counter | Jobs failed |
-| `arcana_jobs_dead_lettered_total` | Counter | Jobs sent to DLQ |
-| `arcana_jobs_pending` | Gauge | Current pending jobs |
-| `arcana_jobs_active` | Gauge | Current running jobs |
-| `arcana_job_duration_seconds` | Histogram | Execution duration |
-| `arcana_workers_active` | Gauge | Active worker count |
-| `arcana_scheduler_is_leader` | Gauge | Scheduler leadership |
+Recorded by the worker pool on every job it processes, served on `/metrics`
+of the worker / scheduler roles (test: `crates/arcana-server/src/job_metrics_tests.rs`).
+
+| Metric | Type | Labels |
+|--------|------|--------|
+| `arcana_jobs_dequeued_total` | Counter | `queue`, `job_name` |
+| `arcana_jobs_completed_total` | Counter | `queue`, `job_name` |
+| `arcana_jobs_failed_total` | Counter | `queue`, `job_name`, `error_type` |
+| `arcana_jobs_timed_out_total` | Counter | `queue`, `job_name` |
+| `arcana_job_duration_seconds` | Summary | `queue`, `job_name`, `status` |
+| `arcana_job_wait_time_seconds` | Summary | `queue`, `job_name` |
+| `arcana_role_up` | Gauge | `role` |
+
+> **Experimental:** `arcana_jobs_enqueued_total`, `arcana_jobs_retried_total` and `arcana_jobs_dead_lettered_total` are recorded by the Redis queue, but no Redis-backed test covers them yet.
 
 ### Kubernetes Deployment
 
@@ -609,38 +627,6 @@ curl localhost:8080/metrics | grep arcana_jobs
 The worker and the scheduler are the same binary as the API pods, selected by
 `ARCANA_DEPLOYMENT__LAYER=worker` / `scheduler`. In monolithic deployments set
 `ARCANA_JOBS__ENABLED=true` instead and the one process hosts both in-process.
-
----
-
-## Server-Side Rendering
-
-> **Experimental:** `arcana-ssr-engine` is not used by `arcana-server` and has no JS runtime; the diagram below is the intended design.
-
-```mermaid
-sequenceDiagram
-    participant Client
-    participant Controller
-    participant SSR as SSR Engine
-    participant Cache
-    participant Runtime as JS Runtime Pool
-
-    Client->>Controller: GET /page
-    Controller->>SSR: render(template, data)
-
-    SSR->>Cache: Check cache
-    alt Cache Hit
-        Cache-->>SSR: Cached HTML
-    else Cache Miss
-        SSR->>Runtime: Acquire runtime
-        Runtime-->>SSR: JS Context
-        SSR->>Runtime: Execute render
-        Runtime-->>SSR: HTML output
-        SSR->>Cache: Store result
-    end
-
-    SSR-->>Controller: HTML
-    Controller-->>Client: 200 OK + HTML
-```
 
 ---
 
@@ -801,9 +787,7 @@ gRPC   │███████████████████████�
 |------|----------|------------|-------------|-------------|
 | **Monolithic** | HTTP | 47,966 rps | 1.04ms | 3.40ms |
 | **Monolithic** | gRPC | 38,307 rps | 1.07ms | 3.01ms |
-| Layered + HTTP | HTTP | ~8,000 rps | 2.8ms | 8.5ms |
 | Layered + gRPC | gRPC | ~18,000 rps | 1.2ms | 4.2ms |
-| K8s + HTTP | HTTP | ~7,500 rps | 3.2ms | 9.8ms |
 | K8s + gRPC | gRPC | ~15,000 rps | 1.5ms | 4.5ms |
 
 ---
@@ -955,7 +939,6 @@ arcana-cloud-rust/
 │   ├── arcana-config/         # Configuration management
 │   ├── arcana-plugin-api/     # WASM plugin API
 │   ├── arcana-plugin-runtime/ # Wasmtime runtime
-│   ├── arcana-ssr-engine/     # Server-side rendering
 │   ├── arcana-resilience/     # Circuit breaker, retry, rate limit
 │   └── arcana-server/         # Main application entry point
 ├── plugins/
@@ -1048,9 +1031,8 @@ open tarpaulin-report.html
 | Authorization (RBAC) | 4 | ✅ |
 | Circuit Breaker / Retry / Timeout (fault injection over real gRPC) | 6 | ✅ |
 | WASM plugin execution | 4 | ✅ |
-| Rate Limiting (library only) | 7 | Experimental |
+| Rate Limiting (REST 429 / gRPC RESOURCE_EXHAUSTED, library) | 13 | ✅ |
 | Configuration | 2 | ✅ |
-| Domain Events | 18 | ✅ |
 | DTOs & Validation | 32 | ✅ |
 | Entity Operations | 8 | ✅ |
 
@@ -1116,7 +1098,7 @@ open tarpaulin-report.html
 
 | Rank | Strength | Impact | Description |
 |------|----------|--------|-------------|
-| 10 | **Cloud-Native** | 🟡 Medium | 5 deployment modes, K8s manifests with HPA, PDB, network policies |
+| 10 | **Cloud-Native** | 🟡 Medium | 3 deployment modes, K8s manifests with HPA, PDB, network policies |
 | 11 | **Observability** | 🟡 Medium | OpenTelemetry traces, Prometheus metrics, structured JSON logging |
 | 12 | **WASM Plugins** | 🟡 Medium | Sandboxed extensibility without recompilation |
 | 13 | **OpenAPI/Swagger** | 🟡 Medium | Auto-generated API docs with utoipa |
@@ -1232,10 +1214,8 @@ open tarpaulin-report.html
 
 - **Clean Architecture**: Strict layer separation with dependency inversion
 - **Repository Pattern**: Abstract data access with trait-based interfaces
-- **CQRS-Ready** (Experimental): only request/response DTOs today, no command/query split
-- **Domain Events** (Experimental): event types exist, nothing publishes or handles them yet
 - **Circuit Breaker**: Fail-fast with half-open recovery on remote repository calls
-- **Rate Limiting** (Experimental): governor token bucket in `arcana-resilience`, not applied to any request path
+- **Rate Limiting**: token bucket on every inbound REST `/api/v1` request and gRPC call (`429` / `RESOURCE_EXHAUSTED`), tuned under `[rate_limit]`
 - **Plugin Architecture**: Wasmtime runtime (server integration Experimental)
 - **Dual Protocol**: REST for external, gRPC for internal
 

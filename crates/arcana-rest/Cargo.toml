@@ -12,6 +12,7 @@ arcana-config.workspace = true
 arcana-jobs.workspace = true
 arcana-security.workspace = true
 arcana-service.workspace = true
+arcana-resilience.workspace = true
 axum = { workspace = true }
 axum-extra.workspace = true
 tower.workspace = true

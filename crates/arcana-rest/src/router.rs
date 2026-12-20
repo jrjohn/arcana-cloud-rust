@@ -2,11 +2,12 @@
 
 use crate::{
     controllers::{auth_controller, health_controller, jobs_controller, user_controller},
-    middleware::{auth_middleware, logging_middleware, AuthMiddlewareState},
+    middleware::{auth_middleware, logging_middleware, rate_limited, AuthMiddlewareState},
     openapi::ApiDoc,
     state::AppState,
 };
-use arcana_config::ServerConfig;
+use arcana_config::{RateLimitConfig, ServerConfig};
+use arcana_resilience::RateLimiter;
 use arcana_security::TokenProviderInterface;
 use arcana_service::{AuthService, UserService};
 use axum::{
@@ -29,16 +30,13 @@ use utoipa_swagger_ui::SwaggerUi;
 ///
 /// This is the preferred way to create the router, using Shaku for dependency injection.
 /// The module must provide `UserService`, `AuthService`, and `TokenProviderInterface` components.
-pub fn create_router<M>(module: &M, server_config: &ServerConfig) -> Router
+pub fn create_router<M>(module: &M, server_config: &ServerConfig, rate_limit: &RateLimitConfig) -> Router
 where
     M: Module
         + HasComponent<dyn UserService>
         + HasComponent<dyn AuthService>
         + HasComponent<dyn TokenProviderInterface>,
 {
-    // Create CORS layer
-    let cors = create_cors_layer(server_config);
-
     // Get token provider from module for auth middleware
     let token_provider: Arc<dyn TokenProviderInterface> = module.resolve();
     let auth_state = AuthMiddlewareState::new(token_provider);
@@ -46,13 +44,31 @@ where
     // Create app state by resolving services from module
     let state = AppState::from_module(module);
 
+    build_router(state, auth_state, server_config, RateLimiter::from_config(rate_limit))
+}
+
+/// Assembles the application router from already-resolved state.
+///
+/// `limiter` guards `/api/v1/*` (answering `429` when exhausted); health
+/// probes, Swagger and `/` are never limited. `None` disables limiting.
+pub fn build_router(
+    state: AppState,
+    auth_state: AuthMiddlewareState,
+    server_config: &ServerConfig,
+    limiter: Option<RateLimiter>,
+) -> Router {
+    // Create CORS layer
+    let cors = create_cors_layer(server_config);
+
     // Build the API router with authentication
     let api_router = Router::new()
         .nest("/auth", auth_controller::router())
         .nest("/users", user_controller::router())
         .nest("/jobs", jobs_controller::router())
-        .layer(middleware::from_fn_with_state(auth_state.clone(), auth_middleware))
-        .with_state(state.clone());
+        .layer(middleware::from_fn_with_state(auth_state, auth_middleware))
+        .with_state(state);
+    // Outermost on the API: a flood is refused before any auth work.
+    let api_router = rate_limited(api_router, limiter);
 
     let router = Router::new()
         // Health endpoints (no auth required)

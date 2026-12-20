@@ -1331,4 +1331,50 @@ mod tests {
         let response = router.oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
     }
+
+    // =============================================================================
+    // Rate limiting (production router assembly: `build_router`)
+    // =============================================================================
+
+    fn production_router(limiter: Option<arcana_resilience::RateLimiter>) -> Router {
+        let config = create_test_security_config();
+        let token_provider = Arc::new(TokenProvider::new(config.clone()).expect("test JWT secret"));
+        let state = AppState::new(
+            Arc::new(MockUserService::new()),
+            Arc::new(MockAuthService::new(config)),
+        );
+        build_router(
+            state,
+            AuthMiddlewareState::new(token_provider),
+            &arcana_config::ServerConfig::default(),
+            limiter,
+        )
+    }
+
+    async fn api_status(router: &Router, uri: &str) -> StatusCode {
+        let request = Request::builder().uri(uri).body(Body::empty()).unwrap();
+        router.clone().oneshot(request).await.unwrap().status()
+    }
+
+    #[tokio::test]
+    async fn api_requests_over_quota_get_429_and_probes_are_not_limited() {
+        let router = production_router(Some(arcana_resilience::RateLimiter::with_burst(1, 2)));
+
+        // Within the burst: normal handling (no token -> 401 from auth).
+        assert_eq!(api_status(&router, "/api/v1/users").await, StatusCode::UNAUTHORIZED);
+        assert_eq!(api_status(&router, "/api/v1/users").await, StatusCode::UNAUTHORIZED);
+        // Bucket empty: refused before auth runs.
+        assert_eq!(api_status(&router, "/api/v1/users").await, StatusCode::TOO_MANY_REQUESTS);
+        // Probes stay outside the limiter.
+        assert_eq!(api_status(&router, "/health").await, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn api_is_not_limited_when_rate_limiting_is_disabled() {
+        let disabled = arcana_config::RateLimitConfig { enabled: false, burst: 1, ..Default::default() };
+        let router = production_router(arcana_resilience::RateLimiter::from_config(&disabled));
+        for _ in 0..5 {
+            assert_eq!(api_status(&router, "/api/v1/users").await, StatusCode::UNAUTHORIZED);
+        }
+    }
 }

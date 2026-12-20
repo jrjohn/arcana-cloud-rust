@@ -152,7 +152,12 @@ fn register_scheduled_jobs(scheduler: &Scheduler<RedisJobQueue>) {
 /// Also publishes `arcana_role_up`, so a scrape returns a series from the
 /// first second. Without it the endpoint answers 200 with an empty body until
 /// some job activity happens, which reads exactly like a broken exporter.
-fn install_metrics(role: &'static str) -> ArcanaResult<PrometheusHandle> {
+///
+/// # Errors
+///
+/// Returns [`ArcanaError::Internal`] if a global metrics recorder is already
+/// installed in this process.
+pub fn install_metrics(role: &'static str) -> ArcanaResult<PrometheusHandle> {
     let handle = PrometheusBuilder::new()
         .install_recorder()
         .map_err(|e| ArcanaError::Internal(format!("Failed to install metrics recorder: {e}")))?;

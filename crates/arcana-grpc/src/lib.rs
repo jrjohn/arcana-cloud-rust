@@ -612,4 +612,74 @@ mod tests {
         let result = auth::auth_service_server::AuthService::logout(&service, request).await;
         assert!(result.is_ok());
     }
+
+    // =============================================================================
+    // Rate limiting over a real tonic server (`GrpcServer::serve_with_listener`)
+    // =============================================================================
+
+    async fn start_server(rate_limit: &arcana_config::RateLimitConfig) -> String {
+        let config = create_test_security_config();
+        let grpc_auth = super::GrpcAuth {
+            internal: arcana_proto::internal_auth::InternalAuth::new(
+                "rate-limit-test-shared-secret-0123456789abcdef",
+            )
+            .unwrap(),
+            token_provider: Arc::new(TokenProvider::new(config.clone()).unwrap()),
+        };
+        let server = super::GrpcServer::new(
+            &arcana_config::ServerConfig::default(),
+            Arc::new(MockUserService::new()),
+            Arc::new(MockAuthService::new(config)),
+            grpc_auth,
+        )
+        .unwrap()
+        .with_rate_limit(rate_limit);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(server.serve_with_listener(listener));
+        url
+    }
+
+    async fn queue_stats_code(url: &str) -> tonic::Code {
+        use arcana_proto::jobs::v1::{
+            job_queue_service_client::JobQueueServiceClient, GetQueueStatsRequest,
+        };
+        let mut client = JobQueueServiceClient::connect(url.to_string()).await.unwrap();
+        match client.get_queue_stats(GetQueueStatsRequest::default()).await {
+            Ok(_) => tonic::Code::Ok,
+            Err(status) => status.code(),
+        }
+    }
+
+    async fn health_code(url: &str) -> tonic::Code {
+        use arcana_proto::health::{health_client::HealthClient, HealthCheckRequest};
+        let mut client = HealthClient::connect(url.to_string()).await.unwrap();
+        match client.check(HealthCheckRequest::default()).await {
+            Ok(_) => tonic::Code::Ok,
+            Err(status) => status.code(),
+        }
+    }
+
+    #[tokio::test]
+    async fn grpc_calls_over_quota_get_resource_exhausted_and_health_is_not_limited() {
+        let limited = arcana_config::RateLimitConfig { enabled: true, requests_per_second: 1, burst: 2 };
+        let url = start_server(&limited).await;
+
+        // Within the burst: normal handling (no JWT -> UNAUTHENTICATED).
+        assert_eq!(queue_stats_code(&url).await, tonic::Code::Unauthenticated);
+        assert_eq!(queue_stats_code(&url).await, tonic::Code::Unauthenticated);
+        // Bucket empty: refused before the auth interceptor.
+        assert_eq!(queue_stats_code(&url).await, tonic::Code::ResourceExhausted);
+        // Health probes stay outside the limiter.
+        assert_eq!(health_code(&url).await, tonic::Code::Ok);
+    }
+
+    #[tokio::test]
+    async fn grpc_is_not_limited_when_rate_limiting_is_disabled() {
+        let disabled = arcana_config::RateLimitConfig { enabled: false, requests_per_second: 1, burst: 1 };
+        let url = start_server(&disabled).await;
+        for _ in 0..5 {
+            assert_eq!(queue_stats_code(&url).await, tonic::Code::Unauthenticated);
+        }
+    }
 }
