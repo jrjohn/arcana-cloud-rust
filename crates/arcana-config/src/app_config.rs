@@ -49,6 +49,37 @@ pub struct AppConfig {
     /// Resilience applied to calls between tiers (circuit breaker, retry, timeout).
     #[serde(default)]
     pub resilience: ResilienceConfig,
+
+    /// Inbound rate limiting for the REST API and the gRPC server.
+    #[serde(default)]
+    pub rate_limit: RateLimitConfig,
+}
+
+/// Inbound rate limiting (token bucket, one bucket per server instance and
+/// protocol). Applied to `/api/v1/*` on REST and to every gRPC service except
+/// health; probes are never limited.
+///
+/// Environment overrides: `ARCANA_RATE_LIMIT__ENABLED`,
+/// `ARCANA_RATE_LIMIT__REQUESTS_PER_SECOND`, `ARCANA_RATE_LIMIT__BURST`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct RateLimitConfig {
+    /// Turn the limiter on or off.
+    pub enabled: bool,
+    /// Sustained requests per second admitted.
+    pub requests_per_second: u32,
+    /// Requests admitted at once before the sustained rate applies.
+    pub burst: u32,
+}
+
+impl Default for RateLimitConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            requests_per_second: 100,
+            burst: 200,
+        }
+    }
 }
 
 /// Resilience settings for outbound calls to other tiers (e.g. the service

@@ -11,3 +11,6 @@ pub mod handler;
 pub mod jobs_runtime;
 pub mod shutdown;
 pub mod startup;
+
+#[cfg(test)]
+mod job_metrics_tests;

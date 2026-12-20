@@ -46,6 +46,8 @@ arcana-proto.workspace = true
 async-trait.workspace = true
 tonic.workspace = true
 criterion.workspace = true
+tower = { workspace = true, features = ["util"] }
+http-body-util = "0.1"
 
 [[bench]]
 name = "protocol_benchmark"

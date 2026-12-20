@@ -172,7 +172,7 @@ async fn run_monolithic(config: AppConfig, jobs_config: JobsConfig) -> ArcanaRes
     module.database_pool().run_migrations().await?;
 
     // Create REST router from module
-    let router = create_router(module.as_ref(), &config.server);
+    let router = create_router(module.as_ref(), &config.server, &config.rate_limit);
 
     // Resolve services for gRPC server
     let user_service = module.user_service();
@@ -188,7 +188,8 @@ async fn run_monolithic(config: AppConfig, jobs_config: JobsConfig) -> ArcanaRes
 
     // Create gRPC server
     let grpc_server =
-        arcana_grpc::GrpcServer::new(&config.server, user_service, auth_service, grpc_auth(&config)?)?;
+        arcana_grpc::GrpcServer::new(&config.server, user_service, auth_service, grpc_auth(&config)?)?
+            .with_rate_limit(&config.rate_limit);
 
     // A monolithic deployment is one container that does everything, so it
     // hosts the job runtime in-process rather than in separate pods.
@@ -241,7 +242,7 @@ async fn run_controller_layer_grpc(config: AppConfig) -> ArcanaResult<()> {
     // Create REST router with state and token provider
     // Note: For controller layer, we use the legacy AppState approach
     // since we're using remote services rather than a Shaku module
-    let router = create_router_legacy(&app_state, token_provider, &config.server);
+    let router = create_router_legacy(&app_state, token_provider, &config);
 
     // Start REST server only (controller doesn't expose gRPC)
     let rest_addr = config.server.rest_addr();
@@ -297,7 +298,8 @@ async fn run_service_layer_grpc(config: AppConfig) -> ArcanaResult<()> {
 
     // Create gRPC server to expose services
     let grpc_server =
-        arcana_grpc::GrpcServer::new(&config.server, user_service.clone(), auth_service.clone(), grpc_auth(&config)?)?;
+        arcana_grpc::GrpcServer::new(&config.server, user_service.clone(), auth_service.clone(), grpc_auth(&config)?)?
+            .with_rate_limit(&config.rate_limit);
 
     info!(
         "Starting gRPC server on {}",
@@ -364,9 +366,9 @@ fn grpc_auth(config: &AppConfig) -> ArcanaResult<arcana_grpc::GrpcAuth> {
 fn create_router_legacy(
     state: &arcana_rest::AppState,
     token_provider: std::sync::Arc<dyn arcana_security::TokenProviderInterface>,
-    server_config: &arcana_config::ServerConfig,
+    config: &AppConfig,
 ) -> axum::Router {
-    use arcana_rest::middleware::{auth_middleware, logging_middleware, AuthMiddlewareState};
+    use arcana_rest::middleware::{auth_middleware, logging_middleware, rate_limited, AuthMiddlewareState};
     use axum::{middleware, routing::get, Router};
     use tower_http::{
         compression::CompressionLayer,
@@ -374,6 +376,7 @@ fn create_router_legacy(
         trace::TraceLayer,
     };
 
+    let server_config = &config.server;
     // Create CORS layer
     let cors = if server_config.cors_enabled {
         if server_config.cors_origins.contains(&"*".to_string()) {
@@ -397,6 +400,10 @@ fn create_router_legacy(
         .nest("/users", arcana_rest::controllers::user_controller::router())
         .layer(middleware::from_fn_with_state(auth_state.clone(), auth_middleware))
         .with_state(state.clone());
+    let api_router = rate_limited(
+        api_router,
+        arcana_resilience::RateLimiter::from_config(&config.rate_limit),
+    );
 
     Router::new()
         // Health endpoints (no auth required)

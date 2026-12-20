@@ -1,5 +1,6 @@
 //! Rate limiter implementation.
 
+use arcana_config::RateLimitConfig;
 use arcana_core::ArcanaError;
 use governor::{
     clock::DefaultClock,
@@ -22,6 +23,24 @@ impl RateLimiter {
         let quota = Quota::per_second(NonZeroU32::new(requests_per_second).unwrap_or(NonZeroU32::MIN));
         let limiter = Arc::new(GovernorRateLimiter::direct(quota));
         Self { limiter }
+    }
+
+    /// Creates a rate limiter admitting `requests_per_second` sustained and up
+    /// to `burst` requests at once (both clamped to at least 1).
+    #[must_use]
+    pub fn with_burst(requests_per_second: u32, burst: u32) -> Self {
+        let quota = Quota::per_second(NonZeroU32::new(requests_per_second).unwrap_or(NonZeroU32::MIN))
+            .allow_burst(NonZeroU32::new(burst).unwrap_or(NonZeroU32::MIN));
+        let limiter = Arc::new(GovernorRateLimiter::direct(quota));
+        Self { limiter }
+    }
+
+    /// Builds the inbound limiter from `[rate_limit]`; `None` when disabled.
+    #[must_use]
+    pub fn from_config(config: &RateLimitConfig) -> Option<Self> {
+        config
+            .enabled
+            .then(|| Self::with_burst(config.requests_per_second, config.burst))
     }
 
     /// Creates a rate limiter with requests per minute.
@@ -125,6 +144,22 @@ mod tests {
         let results: Vec<bool> = (0..5).map(|_| limiter.check().is_err()).collect();
         // At least one should fail
         assert!(results.iter().any(|&failed| failed));
+    }
+
+    #[test]
+    fn burst_is_admitted_then_the_next_request_is_refused() {
+        let limiter = RateLimiter::with_burst(1, 3);
+        for _ in 0..3 {
+            assert!(limiter.check().is_ok());
+        }
+        assert!(limiter.check().is_err());
+    }
+
+    #[test]
+    fn disabled_config_builds_no_limiter() {
+        let off = RateLimitConfig { enabled: false, ..RateLimitConfig::default() };
+        assert!(RateLimiter::from_config(&off).is_none());
+        assert!(RateLimiter::from_config(&RateLimitConfig::default()).is_some());
     }
 
     #[tokio::test]
