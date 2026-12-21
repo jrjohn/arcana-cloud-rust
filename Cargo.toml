@@ -75,7 +75,7 @@ argon2 = "0.6"
 uuid = { version = "1.11", features = ["v4", "v7", "serde"] }
 
 # WASM Plugin Runtime
-wasmtime = { version = "51", features = ["component-model"] }
+wasmtime = { version = "52", features = ["component-model"] }
 wasmtime-wasi = "52"
 
 # Resilience
