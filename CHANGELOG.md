@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.1](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.6.0...v1.6.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **deps:** update rust crate tokio to v1.55.0 ([#352](https://github.com/jrjohn/arcana-cloud-rust/issues/352)) ([3de63ab](https://github.com/jrjohn/arcana-cloud-rust/commit/3de63ab11d53badd8751df0a54b48259bf19d3fb))
+
 ## [1.6.0](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.5.0...v1.6.0) (2026-12-20)
 
 
