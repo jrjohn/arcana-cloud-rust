@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.2](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.6.1...v1.6.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* **deps:** update rust crate wasmtime-wasi to v52 ([#356](https://github.com/jrjohn/arcana-cloud-rust/issues/356)) ([97e0954](https://github.com/jrjohn/arcana-cloud-rust/commit/97e0954bb082ee1ad9b5179d97e27ad8b09bab08))
+
 ## [1.6.1](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.6.0...v1.6.1) (2026-12-21)
 
 
