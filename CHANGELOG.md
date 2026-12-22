@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.6.3](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.6.2...v1.6.3) (2026-12-22)
+
+
+### Bug Fixes
+
+* **deps:** update dependency jrjohn/arcana-arch-qube to v0.7.7 ([#358](https://github.com/jrjohn/arcana-cloud-rust/issues/358)) ([3cfca87](https://github.com/jrjohn/arcana-cloud-rust/commit/3cfca87090eef445e0127c0eb38932270c076b14))
+* **deps:** update rust crate wasmtime to v52 ([#355](https://github.com/jrjohn/arcana-cloud-rust/issues/355)) ([cd6da88](https://github.com/jrjohn/arcana-cloud-rust/commit/cd6da8871f2b4cc7649734b49a3c21c8a5e199f7))
+
 ## [1.6.2](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.6.1...v1.6.2) (2026-12-21)
 
 
