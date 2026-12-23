@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.6.4](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.6.3...v1.6.4) (2026-12-23)
+
+
+### Bug Fixes
+
+* **deps:** update rust crate axum-extra to v0.12.7 ([#360](https://github.com/jrjohn/arcana-cloud-rust/issues/360)) ([4d99fa6](https://github.com/jrjohn/arcana-cloud-rust/commit/4d99fa63a58e04bc09746547f1eae5534cd497bf))
+* **deps:** update rust crate thiserror to v2.0.23 ([#363](https://github.com/jrjohn/arcana-cloud-rust/issues/363)) ([c46e04a](https://github.com/jrjohn/arcana-cloud-rust/commit/c46e04a4a69976ca2736be62b04fe6b6da1130dc))
+* **deps:** update rust crate uuid to v1.30.0 ([#364](https://github.com/jrjohn/arcana-cloud-rust/issues/364)) ([24a5a47](https://github.com/jrjohn/arcana-cloud-rust/commit/24a5a4701d859791f2f5a07796b28bd49418af94))
+* **deps:** update rust crate wasmtime to v52.0.1 ([#361](https://github.com/jrjohn/arcana-cloud-rust/issues/361)) ([ca56c38](https://github.com/jrjohn/arcana-cloud-rust/commit/ca56c38e163a317c348308c5c347ea7d723af63d))
+
 ## [1.6.3](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.6.2...v1.6.3) (2026-12-22)
 
 
