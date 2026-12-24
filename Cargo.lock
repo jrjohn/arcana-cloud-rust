@@ -377,6 +377,7 @@ version = "0.1.0"
 dependencies = [
  "arcana-config",
  "arcana-core",
+ "arcana-jobs",
  "arcana-plugin-api",
  "arcana-plugin-runtime",
  "arcana-repository",

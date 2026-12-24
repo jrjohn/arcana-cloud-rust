@@ -1,797 +1,353 @@
 //! Job management REST API controller.
 
-use arcana_jobs::{JobId, JobSearchQuery, JobStatus as JobStatusEnum, ThroughputPeriod};
+use crate::{
+    extractors::Jobs,
+    middleware::require_admin,
+    responses::{JobApiError, JobReply},
+    state::AppState,
+};
+use arcana_service::{
+    ActivityEntry, DashboardResponse, JobResponse, JobSearchParams, JobSearchResponse, MessageResponse, PurgeResponse,
+    QueueInfo, QueuesResponse, ScheduledJobResponse, ThroughputParams, ThroughputResponse, WorkerResponse,
+};
 use axum::{
-    extract::{Path, Query, State},
-    http::StatusCode,
+    extract::{Path, Query},
     middleware,
-    response::IntoResponse,
     routing::{delete, get, post},
     Json, Router,
 };
-use serde::{Deserialize, Serialize};
-
-use crate::{middleware::require_admin, state::AppState};
 
 /// Create the jobs router. Every route is for administrators only.
 pub fn router() -> Router<AppState> {
     Router::new()
-        // Queue operations
+        .merge(queue_routes())
+        .merge(job_routes())
+        .merge(dead_letter_routes())
+        .merge(monitoring_routes())
+        .merge(schedule_routes())
+        .route_layer(middleware::from_fn(require_admin))
+}
+
+fn queue_routes() -> Router<AppState> {
+    Router::new()
         .route("/queues", get(list_queues))
         .route("/queues/{queue}/stats", get(queue_stats))
         .route("/queues/{queue}/jobs", get(list_queue_jobs))
         .route("/queues/{queue}/purge", post(purge_queue))
-        // Job operations
+}
+
+fn job_routes() -> Router<AppState> {
+    Router::new()
         .route("/jobs", get(search_jobs))
         .route("/jobs/{job_id}", get(get_job))
         .route("/jobs/{job_id}", delete(cancel_job))
         .route("/jobs/{job_id}/retry", post(retry_job))
-        // DLQ operations
+}
+
+fn dead_letter_routes() -> Router<AppState> {
+    Router::new()
         .route("/dlq", get(list_dlq))
         .route("/dlq/{job_id}/retry", post(retry_dlq_job))
         .route("/dlq/purge", post(purge_dlq))
-        // Dashboard
+}
+
+fn monitoring_routes() -> Router<AppState> {
+    Router::new()
         .route("/dashboard", get(dashboard_stats))
         .route("/dashboard/activity", get(recent_activity))
         .route("/dashboard/throughput", get(throughput_metrics))
-        // Workers
         .route("/workers", get(list_workers))
-        // Scheduled jobs
+}
+
+fn schedule_routes() -> Router<AppState> {
+    Router::new()
         .route("/scheduled", get(list_scheduled_jobs))
         .route("/scheduled/{name}/trigger", post(trigger_scheduled_job))
         .route("/scheduled/{name}/enable", post(enable_scheduled_job))
         .route("/scheduled/{name}/disable", post(disable_scheduled_job))
-        .route_layer(middleware::from_fn(require_admin))
 }
-
-// ============================================================================
-// Request/Response Types
-// ============================================================================
-
-/// Query parameters for job search.
-#[derive(Debug, Deserialize)]
-pub struct JobSearchParams {
-    /// Filter by status.
-    pub status: Option<String>,
-    /// Filter by queue.
-    pub queue: Option<String>,
-    /// Filter by job name.
-    pub name: Option<String>,
-    /// Filter by tag.
-    pub tag: Option<String>,
-    /// Pagination offset.
-    #[serde(default)]
-    pub offset: usize,
-    /// Pagination limit.
-    #[serde(default = "default_limit")]
-    pub limit: usize,
-}
-
-fn default_limit() -> usize {
-    50
-}
-
-/// Query parameters for throughput.
-#[derive(Debug, Deserialize)]
-pub struct ThroughputParams {
-    /// Queue name.
-    pub queue: Option<String>,
-    /// Time period: hour, day, week.
-    #[serde(default = "default_period")]
-    pub period: String,
-}
-
-fn default_period() -> String {
-    "hour".to_string()
-}
-
-/// Response for queue list.
-#[derive(Debug, Serialize)]
-pub struct QueuesResponse {
-    pub queues: Vec<QueueInfo>,
-}
-
-/// Queue information.
-#[derive(Debug, Serialize)]
-pub struct QueueInfo {
-    pub name: String,
-    pub pending: u64,
-    pub active: u64,
-    pub completed: u64,
-    pub failed: u64,
-    pub delayed: u64,
-}
-
-/// Response for job details.
-#[derive(Debug, Serialize)]
-pub struct JobResponse {
-    pub id: String,
-    pub name: String,
-    pub queue: String,
-    pub status: String,
-    pub attempt: u32,
-    pub max_attempts: u32,
-    pub priority: i8,
-    pub created_at: String,
-    pub scheduled_at: String,
-    pub started_at: Option<String>,
-    pub completed_at: Option<String>,
-    pub last_error: Option<String>,
-    pub tags: Vec<String>,
-}
-
-/// Response for job search.
-#[derive(Debug, Serialize)]
-pub struct JobSearchResponse {
-    pub jobs: Vec<JobResponse>,
-    pub total: u64,
-    pub offset: usize,
-    pub limit: usize,
-}
-
-/// Dashboard statistics response.
-#[derive(Debug, Serialize)]
-pub struct DashboardResponse {
-    pub total_jobs: u64,
-    pub pending: u64,
-    pub active: u64,
-    pub completed: u64,
-    pub failed: u64,
-    pub dead_letter: u64,
-    pub delayed: u64,
-    pub queues: Vec<QueueInfo>,
-}
-
-/// Job activity entry.
-#[derive(Debug, Serialize)]
-pub struct ActivityEntry {
-    pub job_id: String,
-    pub job_name: String,
-    pub activity_type: String,
-    pub timestamp: String,
-    pub queue: String,
-    pub duration_ms: Option<u64>,
-    pub error: Option<String>,
-}
-
-/// Worker health info.
-#[derive(Debug, Serialize)]
-pub struct WorkerInfo {
-    pub worker_id: String,
-    pub status: String,
-    pub last_heartbeat: Option<String>,
-    pub ttl_remaining: Option<u64>,
-}
-
-/// Scheduled job info.
-#[derive(Debug, Serialize)]
-pub struct ScheduledJobResponse {
-    pub name: String,
-    pub cron: String,
-    pub enabled: bool,
-    pub next_run: Option<String>,
-}
-
-/// Simple message response.
-#[derive(Debug, Serialize)]
-pub struct MessageResponse {
-    pub message: String,
-}
-
-/// Purge response.
-#[derive(Debug, Serialize)]
-pub struct PurgeResponse {
-    pub removed: u64,
-}
-
-/// Error response for job operations.
-#[derive(Debug, Serialize)]
-pub struct ErrorResponse {
-    pub error: String,
-    pub code: String,
-}
-
-// ============================================================================
-// Helper Functions
-// ============================================================================
-
-/// Check if job queue is available, return error response if not.
-fn require_job_queue(state: &AppState) -> Result<(), (StatusCode, Json<ErrorResponse>)> {
-    if state.job_queue.is_none() {
-        Err((
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(ErrorResponse {
-                error: "Job queue not configured. Redis may not be enabled.".to_string(),
-                code: "JOB_QUEUE_UNAVAILABLE".to_string(),
-            }),
-        ))
-    } else {
-        Ok(())
-    }
-}
-
-/// Parse job status from string.
-fn parse_job_status(status: &str) -> Option<JobStatusEnum> {
-    match status.to_lowercase().as_str() {
-        "pending" => Some(JobStatusEnum::Pending),
-        "scheduled" => Some(JobStatusEnum::Scheduled),
-        "running" => Some(JobStatusEnum::Running),
-        "completed" => Some(JobStatusEnum::Completed),
-        "failed" => Some(JobStatusEnum::Failed),
-        "dead_letter" => Some(JobStatusEnum::DeadLetter),
-        "cancelled" => Some(JobStatusEnum::Cancelled),
-        _ => None,
-    }
-}
-
-/// Convert `JobInfo` to `JobResponse`.
-fn job_info_to_response(info: &arcana_jobs::JobInfo) -> JobResponse {
-    JobResponse {
-        id: info.id.to_string(),
-        name: info.name.clone(),
-        queue: info.queue.clone(),
-        status: format!("{:?}", info.status).to_lowercase(),
-        attempt: info.attempt,
-        max_attempts: info.max_attempts,
-        priority: info.priority,
-        created_at: info.created_at.to_rfc3339(),
-        scheduled_at: info.scheduled_at.to_rfc3339(),
-        started_at: info.started_at.map(|t| t.to_rfc3339()),
-        completed_at: info.completed_at.map(|t| t.to_rfc3339()),
-        last_error: info.last_error.clone(),
-        tags: info.tags.clone(),
-    }
-}
-
-// ============================================================================
-// Handler Functions
-// ============================================================================
 
 /// List all queues with stats.
-async fn list_queues(State(state): State<AppState>) -> impl IntoResponse {
-    if let Err(err) = require_job_queue(&state) {
-        return err.into_response();
-    }
-
-    let job_queue = state.job_queue.as_ref().unwrap();
-
-    match job_queue.get_all_queue_stats().await {
-        Ok(all_stats) => {
-            let queues = all_stats
-                .into_iter()
-                .map(|s| QueueInfo {
-                    name: s.queue,
-                    pending: s.pending,
-                    active: s.active,
-                    completed: s.completed,
-                    failed: s.failed,
-                    delayed: s.delayed,
-                })
-                .collect();
-            Json(QueuesResponse { queues }).into_response()
-        }
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ErrorResponse {
-                error: e.to_string(),
-                code: "QUEUE_ERROR".to_string(),
-            }),
-        )
-            .into_response(),
-    }
+async fn list_queues(Jobs(jobs): Jobs) -> JobReply<QueuesResponse> {
+    jobs.list_queues().await.map(Json).map_err(JobApiError::failed("QUEUE_ERROR"))
 }
 
 /// Get queue statistics.
-async fn queue_stats(
-    State(state): State<AppState>,
-    Path(queue): Path<String>,
-) -> impl IntoResponse {
-    if let Err(err) = require_job_queue(&state) {
-        return err.into_response();
-    }
-
-    let job_queue = state.job_queue.as_ref().unwrap();
-
-    match job_queue.get_queue_stats(&queue).await {
-        Ok(queue_stats) => Json(QueueInfo {
-            name: queue_stats.queue,
-            pending: queue_stats.pending,
-            active: queue_stats.active,
-            completed: queue_stats.completed,
-            failed: queue_stats.failed,
-            delayed: queue_stats.delayed,
-        })
-        .into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ErrorResponse {
-                error: e.to_string(),
-                code: "QUEUE_ERROR".to_string(),
-            }),
-        )
-            .into_response(),
-    }
+async fn queue_stats(Path(queue): Path<String>, Jobs(jobs): Jobs) -> JobReply<QueueInfo> {
+    jobs.queue_stats(&queue).await.map(Json).map_err(JobApiError::failed("QUEUE_ERROR"))
 }
 
 /// List jobs in a queue.
 async fn list_queue_jobs(
-    State(state): State<AppState>,
     Path(queue): Path<String>,
     Query(params): Query<JobSearchParams>,
-) -> impl IntoResponse {
-    if let Err(err) = require_job_queue(&state) {
-        return err.into_response();
-    }
-
-    let job_queue = state.job_queue.as_ref().unwrap();
-
-    let mut query = JobSearchQuery::new()
-        .queue(queue)
-        .offset(params.offset)
-        .limit(params.limit);
-
-    if let Some(ref status) = params.status {
-        if let Some(s) = parse_job_status(status) {
-            query = query.status(s);
-        }
-    }
-    if let Some(ref name) = params.name {
-        query = query.name(name);
-    }
-    if let Some(ref tag) = params.tag {
-        query = query.tag(tag);
-    }
-
-    match job_queue.search_jobs(query).await {
-        Ok(result) => Json(JobSearchResponse {
-            jobs: result.jobs.iter().map(job_info_to_response).collect(),
-            total: result.total,
-            offset: result.offset,
-            limit: result.limit,
-        })
-        .into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ErrorResponse {
-                error: e.to_string(),
-                code: "SEARCH_ERROR".to_string(),
-            }),
-        )
-            .into_response(),
-    }
+    Jobs(jobs): Jobs,
+) -> JobReply<JobSearchResponse> {
+    let params = JobSearchParams { queue: Some(queue), ..params };
+    jobs.search_jobs(params).await.map(Json).map_err(JobApiError::failed("SEARCH_ERROR"))
 }
 
-/// Purge completed jobs from a queue.
-async fn purge_queue(
-    State(state): State<AppState>,
-    Path(_queue): Path<String>,
-) -> impl IntoResponse {
-    if let Err(err) = require_job_queue(&state) {
-        return err.into_response();
-    }
-
-    let job_queue = state.job_queue.as_ref().unwrap();
-
-    // Purge jobs older than 24 hours by default
-    match job_queue.purge_completed(24 * 60 * 60).await {
-        Ok(removed) => Json(PurgeResponse { removed }).into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ErrorResponse {
-                error: e.to_string(),
-                code: "PURGE_ERROR".to_string(),
-            }),
-        )
-            .into_response(),
-    }
+/// Purge completed jobs. The queue in the path is not looked at: all queues are purged.
+async fn purge_queue(Path(_queue): Path<String>, Jobs(jobs): Jobs) -> JobReply<PurgeResponse> {
+    jobs.purge_completed().await.map(Json).map_err(JobApiError::failed("PURGE_ERROR"))
 }
 
 /// Search jobs with filters.
-async fn search_jobs(
-    State(state): State<AppState>,
-    Query(params): Query<JobSearchParams>,
-) -> impl IntoResponse {
-    if let Err(err) = require_job_queue(&state) {
-        return err.into_response();
-    }
-
-    let job_queue = state.job_queue.as_ref().unwrap();
-
-    let mut query = JobSearchQuery::new()
-        .offset(params.offset)
-        .limit(params.limit);
-
-    if let Some(ref queue) = params.queue {
-        query = query.queue(queue);
-    }
-    if let Some(ref status) = params.status {
-        if let Some(s) = parse_job_status(status) {
-            query = query.status(s);
-        }
-    }
-    if let Some(ref name) = params.name {
-        query = query.name(name);
-    }
-    if let Some(ref tag) = params.tag {
-        query = query.tag(tag);
-    }
-
-    match job_queue.search_jobs(query).await {
-        Ok(result) => Json(JobSearchResponse {
-            jobs: result.jobs.iter().map(job_info_to_response).collect(),
-            total: result.total,
-            offset: result.offset,
-            limit: result.limit,
-        })
-        .into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ErrorResponse {
-                error: e.to_string(),
-                code: "SEARCH_ERROR".to_string(),
-            }),
-        )
-            .into_response(),
-    }
+async fn search_jobs(Query(params): Query<JobSearchParams>, Jobs(jobs): Jobs) -> JobReply<JobSearchResponse> {
+    jobs.search_jobs(params).await.map(Json).map_err(JobApiError::failed("SEARCH_ERROR"))
 }
 
 /// Get job by ID.
-async fn get_job(
-    State(state): State<AppState>,
-    Path(job_id): Path<String>,
-) -> impl IntoResponse {
-    if let Err(err) = require_job_queue(&state) {
-        return err.into_response();
-    }
-
-    let job_queue = state.job_queue.as_ref().unwrap();
-
-    match job_queue.get_job(&job_id).await {
-        Ok(Some(info)) => Json(job_info_to_response(&info)).into_response(),
-        Ok(None) => (
-            StatusCode::NOT_FOUND,
-            Json(ErrorResponse {
-                error: format!("Job {job_id} not found"),
-                code: "NOT_FOUND".to_string(),
-            }),
-        )
-            .into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ErrorResponse {
-                error: e.to_string(),
-                code: "JOB_ERROR".to_string(),
-            }),
-        )
-            .into_response(),
-    }
+async fn get_job(Path(job_id): Path<String>, Jobs(jobs): Jobs) -> JobReply<JobResponse> {
+    let job = jobs.get_job(&job_id).await.map_err(JobApiError::failed("JOB_ERROR"))?;
+    job.map(Json).ok_or_else(|| JobApiError::not_found(&job_id))
 }
 
 /// Cancel a pending job.
-async fn cancel_job(
-    State(state): State<AppState>,
-    Path(job_id): Path<String>,
-) -> impl IntoResponse {
-    if let Err(err) = require_job_queue(&state) {
-        return err.into_response();
-    }
-
-    let job_queue = state.job_queue.as_ref().unwrap();
-    let job_id = JobId::from_string(&job_id);
-
-    match job_queue.cancel_job(&job_id).await {
-        Ok(()) => Json(MessageResponse {
-            message: format!("Job {job_id} cancelled"),
-        })
-        .into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ErrorResponse {
-                error: e.to_string(),
-                code: "CANCEL_ERROR".to_string(),
-            }),
-        )
-            .into_response(),
-    }
+async fn cancel_job(Path(job_id): Path<String>, Jobs(jobs): Jobs) -> JobReply<MessageResponse> {
+    jobs.cancel_job(&job_id).await.map(Json).map_err(JobApiError::failed("CANCEL_ERROR"))
 }
 
 /// Retry a failed job.
-async fn retry_job(
-    State(state): State<AppState>,
-    Path(job_id): Path<String>,
-) -> impl IntoResponse {
-    if let Err(err) = require_job_queue(&state) {
-        return err.into_response();
-    }
-
-    let job_queue = state.job_queue.as_ref().unwrap();
-    let job_id = JobId::from_string(&job_id);
-
-    match job_queue.retry_job(&job_id).await {
-        Ok(()) => Json(MessageResponse {
-            message: format!("Job {job_id} queued for retry"),
-        })
-        .into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ErrorResponse {
-                error: e.to_string(),
-                code: "RETRY_ERROR".to_string(),
-            }),
-        )
-            .into_response(),
-    }
+async fn retry_job(Path(job_id): Path<String>, Jobs(jobs): Jobs) -> JobReply<MessageResponse> {
+    jobs.retry_job(&job_id).await.map(Json).map_err(JobApiError::failed("RETRY_ERROR"))
 }
 
 /// List dead letter queue jobs.
-async fn list_dlq(
-    State(state): State<AppState>,
-    Query(params): Query<JobSearchParams>,
-) -> impl IntoResponse {
-    if let Err(err) = require_job_queue(&state) {
-        return err.into_response();
-    }
-
-    let job_queue = state.job_queue.as_ref().unwrap();
-
-    let query = JobSearchQuery::new()
-        .status(JobStatusEnum::DeadLetter)
-        .offset(params.offset)
-        .limit(params.limit);
-
-    match job_queue.search_jobs(query).await {
-        Ok(result) => Json(JobSearchResponse {
-            jobs: result.jobs.iter().map(job_info_to_response).collect(),
-            total: result.total,
-            offset: result.offset,
-            limit: result.limit,
-        })
-        .into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ErrorResponse {
-                error: e.to_string(),
-                code: "DLQ_ERROR".to_string(),
-            }),
-        )
-            .into_response(),
-    }
+async fn list_dlq(Query(params): Query<JobSearchParams>, Jobs(jobs): Jobs) -> JobReply<JobSearchResponse> {
+    jobs.list_dead_letters(params).await.map(Json).map_err(JobApiError::failed("DLQ_ERROR"))
 }
 
 /// Retry a job from DLQ.
-async fn retry_dlq_job(
-    State(state): State<AppState>,
-    Path(job_id): Path<String>,
-) -> impl IntoResponse {
-    if let Err(err) = require_job_queue(&state) {
-        return err.into_response();
-    }
-
-    let job_queue = state.job_queue.as_ref().unwrap();
-    let job_id = JobId::from_string(&job_id);
-
-    match job_queue.retry_dlq_job(&job_id).await {
-        Ok(()) => Json(MessageResponse {
-            message: format!("DLQ job {job_id} queued for retry"),
-        })
-        .into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ErrorResponse {
-                error: e.to_string(),
-                code: "DLQ_RETRY_ERROR".to_string(),
-            }),
-        )
-            .into_response(),
-    }
+async fn retry_dlq_job(Path(job_id): Path<String>, Jobs(jobs): Jobs) -> JobReply<MessageResponse> {
+    jobs.retry_dead_letter(&job_id).await.map(Json).map_err(JobApiError::failed("DLQ_RETRY_ERROR"))
 }
 
 /// Purge DLQ.
-async fn purge_dlq(State(state): State<AppState>) -> impl IntoResponse {
-    if let Err(err) = require_job_queue(&state) {
-        return err.into_response();
-    }
-
+async fn purge_dlq(Jobs(_jobs): Jobs) -> Json<PurgeResponse> {
     // DLQ purge not directly supported yet - return 0
-    Json(PurgeResponse { removed: 0 }).into_response()
+    Json(PurgeResponse { removed: 0 })
 }
 
 /// Get dashboard statistics.
-async fn dashboard_stats(State(state): State<AppState>) -> impl IntoResponse {
-    if let Err(err) = require_job_queue(&state) {
-        return err.into_response();
-    }
-
-    let job_queue = state.job_queue.as_ref().unwrap();
-
-    match job_queue.get_dashboard_stats().await {
-        Ok(dashboard) => Json(DashboardResponse {
-            total_jobs: dashboard.total_jobs,
-            pending: dashboard.total_pending,
-            active: dashboard.total_active,
-            completed: dashboard.total_completed,
-            failed: dashboard.total_failed,
-            dead_letter: dashboard.total_dead_letter,
-            delayed: dashboard.total_delayed,
-            queues: dashboard
-                .queues
-                .into_iter()
-                .map(|s| QueueInfo {
-                    name: s.queue,
-                    pending: s.pending,
-                    active: s.active,
-                    completed: s.completed,
-                    failed: s.failed,
-                    delayed: s.delayed,
-                })
-                .collect(),
-        })
-        .into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ErrorResponse {
-                error: e.to_string(),
-                code: "DASHBOARD_ERROR".to_string(),
-            }),
-        )
-            .into_response(),
-    }
+async fn dashboard_stats(Jobs(jobs): Jobs) -> JobReply<DashboardResponse> {
+    jobs.dashboard().await.map(Json).map_err(JobApiError::failed("DASHBOARD_ERROR"))
 }
 
 /// Get recent job activity.
-async fn recent_activity(State(state): State<AppState>) -> impl IntoResponse {
-    if let Err(err) = require_job_queue(&state) {
-        return err.into_response();
-    }
-
-    let job_queue = state.job_queue.as_ref().unwrap();
-
-    match job_queue.status_tracker().get_recent_activity(50).await {
-        Ok(activities) => {
-            let entries: Vec<ActivityEntry> = activities
-                .into_iter()
-                .map(|a| ActivityEntry {
-                    job_id: a.job_id,
-                    job_name: a.job_name,
-                    activity_type: format!("{:?}", a.activity_type).to_lowercase(),
-                    timestamp: a.timestamp.to_rfc3339(),
-                    queue: a.queue,
-                    duration_ms: a.duration_ms,
-                    error: a.error,
-                })
-                .collect();
-            Json(entries).into_response()
-        }
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ErrorResponse {
-                error: e.to_string(),
-                code: "ACTIVITY_ERROR".to_string(),
-            }),
-        )
-            .into_response(),
-    }
+async fn recent_activity(Jobs(jobs): Jobs) -> JobReply<Vec<ActivityEntry>> {
+    jobs.recent_activity().await.map(Json).map_err(JobApiError::failed("ACTIVITY_ERROR"))
 }
 
 /// Get throughput metrics.
-async fn throughput_metrics(
-    State(state): State<AppState>,
-    Query(params): Query<ThroughputParams>,
-) -> impl IntoResponse {
-    if let Err(err) = require_job_queue(&state) {
-        return err.into_response();
-    }
-
-    let job_queue = state.job_queue.as_ref().unwrap();
-    let queue = params.queue.as_deref().unwrap_or("default");
-    let period = match params.period.as_str() {
-        "day" | "24h" => ThroughputPeriod::Last24Hours,
-        "week" | "7d" => ThroughputPeriod::Last7Days,
-        _ => ThroughputPeriod::LastHour,
-    };
-
-    match job_queue.status_tracker().get_throughput(queue, period).await {
-        Ok(metrics) => {
-            #[derive(Serialize)]
-            struct ThroughputResponse {
-                queue: String,
-                period: String,
-                total_processed: u64,
-                completed: u64,
-                failed: u64,
-                avg_per_second: f64,
-                success_rate: f64,
-            }
-
-            Json(ThroughputResponse {
-                queue: metrics.queue,
-                period: format!("{:?}", metrics.period).to_lowercase(),
-                total_processed: metrics.total_processed,
-                completed: metrics.completed,
-                failed: metrics.failed,
-                avg_per_second: metrics.avg_per_second,
-                success_rate: metrics.success_rate,
-            })
-            .into_response()
-        }
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ErrorResponse {
-                error: e.to_string(),
-                code: "THROUGHPUT_ERROR".to_string(),
-            }),
-        )
-            .into_response(),
-    }
+async fn throughput_metrics(Query(params): Query<ThroughputParams>, Jobs(jobs): Jobs) -> JobReply<ThroughputResponse> {
+    jobs.throughput(params).await.map(Json).map_err(JobApiError::failed("THROUGHPUT_ERROR"))
 }
 
 /// List active workers.
-async fn list_workers(State(state): State<AppState>) -> impl IntoResponse {
-    if let Err(err) = require_job_queue(&state) {
-        return err.into_response();
-    }
-
-    let job_queue = state.job_queue.as_ref().unwrap();
-
-    match job_queue.get_worker_health().await {
-        Ok(workers) => {
-            let infos: Vec<WorkerInfo> = workers
-                .into_iter()
-                .map(|w| WorkerInfo {
-                    worker_id: w.worker_id,
-                    status: format!("{:?}", w.status).to_lowercase(),
-                    last_heartbeat: w.last_heartbeat.map(|t| t.to_rfc3339()),
-                    ttl_remaining: w.ttl_remaining,
-                })
-                .collect();
-            Json(infos).into_response()
-        }
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ErrorResponse {
-                error: e.to_string(),
-                code: "WORKER_ERROR".to_string(),
-            }),
-        )
-            .into_response(),
-    }
+async fn list_workers(Jobs(jobs): Jobs) -> JobReply<Vec<WorkerResponse>> {
+    jobs.list_workers().await.map(Json).map_err(JobApiError::failed("WORKER_ERROR"))
 }
 
 /// List scheduled jobs.
-async fn list_scheduled_jobs(State(_state): State<AppState>) -> impl IntoResponse {
+async fn list_scheduled_jobs() -> Json<Vec<ScheduledJobResponse>> {
     // Scheduled jobs are managed by the scheduler, not the queue
     // This would require scheduler integration
-    let jobs: Vec<ScheduledJobResponse> = vec![];
-    Json(jobs)
+    Json(vec![])
 }
 
 /// Trigger a scheduled job immediately.
-async fn trigger_scheduled_job(
-    State(_state): State<AppState>,
-    Path(name): Path<String>,
-) -> impl IntoResponse {
+async fn trigger_scheduled_job(Path(name): Path<String>) -> Json<MessageResponse> {
     // Would require scheduler integration
-    Json(MessageResponse {
-        message: format!("Scheduled job '{name}' triggered"),
-    })
+    Json(MessageResponse::new(format!("Scheduled job '{name}' triggered")))
 }
 
 /// Enable a scheduled job.
-async fn enable_scheduled_job(
-    State(_state): State<AppState>,
-    Path(name): Path<String>,
-) -> impl IntoResponse {
-    Json(MessageResponse {
-        message: format!("Scheduled job '{name}' enabled"),
-    })
+async fn enable_scheduled_job(Path(name): Path<String>) -> Json<MessageResponse> {
+    Json(MessageResponse::new(format!("Scheduled job '{name}' enabled")))
 }
 
 /// Disable a scheduled job.
-async fn disable_scheduled_job(
-    State(_state): State<AppState>,
-    Path(name): Path<String>,
-) -> impl IntoResponse {
-    Json(MessageResponse {
-        message: format!("Scheduled job '{name}' disabled"),
-    })
+async fn disable_scheduled_job(Path(name): Path<String>) -> Json<MessageResponse> {
+    Json(MessageResponse::new(format!("Scheduled job '{name}' disabled")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arcana_config::SecurityConfig;
+    use arcana_core::{UserId, UserRole};
+    use arcana_jobs::{JobError, JobResult};
+    use arcana_security::Claims;
+    use arcana_service::JobService;
+    use axum::{
+        body::Body,
+        http::{header, Request, StatusCode},
+    };
+    use http_body_util::BodyExt;
+    use serde_json::{json, Value};
+    use std::sync::Arc;
+    use tower::ServiceExt;
+
+    /// Answers every call, or fails every call.
+    struct FakeJobs {
+        broken: bool,
+    }
+
+    impl FakeJobs {
+        fn answer<T>(&self, value: T) -> JobResult<T> {
+            if self.broken { Err(JobError::NotFound("x".into())) } else { Ok(value) }
+        }
+    }
+
+    fn queue_info(name: &str) -> QueueInfo {
+        QueueInfo { name: name.into(), pending: 1, active: 2, completed: 3, failed: 4, delayed: 5 }
+    }
+
+    fn found(params: &JobSearchParams) -> JobSearchResponse {
+        JobSearchResponse { jobs: vec![], total: u64::from(params.queue.is_some()), offset: params.offset, limit: params.limit }
+    }
+
+    #[async_trait::async_trait]
+    impl JobService for FakeJobs {
+        async fn list_queues(&self) -> JobResult<QueuesResponse> {
+            self.answer(QueuesResponse { queues: vec![queue_info("mail")] })
+        }
+        async fn queue_stats(&self, queue: &str) -> JobResult<QueueInfo> {
+            self.answer(queue_info(queue))
+        }
+        async fn purge_completed(&self) -> JobResult<PurgeResponse> {
+            self.answer(PurgeResponse { removed: 3 })
+        }
+        async fn search_jobs(&self, params: JobSearchParams) -> JobResult<JobSearchResponse> {
+            self.answer(found(&params))
+        }
+        async fn get_job(&self, _job_id: &str) -> JobResult<Option<JobResponse>> {
+            self.answer(None)
+        }
+        async fn cancel_job(&self, job_id: &str) -> JobResult<MessageResponse> {
+            self.answer(MessageResponse::new(format!("cancel {job_id}")))
+        }
+        async fn retry_job(&self, job_id: &str) -> JobResult<MessageResponse> {
+            self.answer(MessageResponse::new(format!("retry {job_id}")))
+        }
+        async fn list_dead_letters(&self, params: JobSearchParams) -> JobResult<JobSearchResponse> {
+            self.answer(found(&params))
+        }
+        async fn retry_dead_letter(&self, job_id: &str) -> JobResult<MessageResponse> {
+            self.answer(MessageResponse::new(format!("retry-dlq {job_id}")))
+        }
+        async fn dashboard(&self) -> JobResult<DashboardResponse> {
+            self.answer(DashboardResponse {
+                total_jobs: 9,
+                pending: 0,
+                active: 0,
+                completed: 0,
+                failed: 0,
+                dead_letter: 0,
+                delayed: 0,
+                queues: vec![],
+            })
+        }
+        async fn recent_activity(&self) -> JobResult<Vec<ActivityEntry>> {
+            self.answer(vec![])
+        }
+        async fn throughput(&self, params: ThroughputParams) -> JobResult<ThroughputResponse> {
+            self.answer(ThroughputResponse {
+                queue: params.queue.unwrap_or_default(),
+                period: params.period,
+                total_processed: 0,
+                completed: 0,
+                failed: 0,
+                avg_per_second: 0.0,
+                success_rate: 100.0,
+            })
+        }
+        async fn list_workers(&self) -> JobResult<Vec<WorkerResponse>> {
+            self.answer(vec![])
+        }
+    }
+
+    /// Calls the router as an administrator.
+    async fn call(jobs: Option<FakeJobs>, method: &str, uri: &str) -> (StatusCode, Value) {
+        let config = Arc::new(SecurityConfig { jwt_secret: "x".repeat(48), ..SecurityConfig::default() });
+        let mut state = crate::tests::state_for(config);
+        state.job_service = jobs.map(|jobs| Arc::new(jobs) as Arc<dyn JobService>);
+
+        let mut request = Request::builder().method(method).uri(uri).body(Body::empty()).unwrap();
+        request.headers_mut().insert(header::AUTHORIZATION, "Bearer checked-by-the-middleware".parse().unwrap());
+        request.extensions_mut().insert(Claims::new_access(
+            UserId::new(),
+            "root".into(),
+            "root@example.com".into(),
+            UserRole::Admin,
+            "i".into(),
+            "a".into(),
+            chrono::Utc::now(),
+        ));
+        let app: Router = router().with_state(state);
+        let response = app.oneshot(request).await.unwrap();
+        let status = response.status();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+    }
+
+    #[tokio::test]
+    async fn each_failing_call_reports_its_own_code() {
+        for (method, uri, code) in [
+            ("GET", "/queues", "QUEUE_ERROR"),
+            ("GET", "/queues/mail/stats", "QUEUE_ERROR"),
+            ("GET", "/queues/mail/jobs", "SEARCH_ERROR"),
+            ("POST", "/queues/mail/purge", "PURGE_ERROR"),
+            ("GET", "/jobs", "SEARCH_ERROR"),
+            ("GET", "/jobs/7", "JOB_ERROR"),
+            ("DELETE", "/jobs/7", "CANCEL_ERROR"),
+            ("POST", "/jobs/7/retry", "RETRY_ERROR"),
+            ("GET", "/dlq", "DLQ_ERROR"),
+            ("POST", "/dlq/7/retry", "DLQ_RETRY_ERROR"),
+            ("GET", "/dashboard", "DASHBOARD_ERROR"),
+            ("GET", "/dashboard/activity", "ACTIVITY_ERROR"),
+            ("GET", "/dashboard/throughput", "THROUGHPUT_ERROR"),
+            ("GET", "/workers", "WORKER_ERROR"),
+        ] {
+            let expected = json!({ "error": "Job not found: x", "code": code });
+            assert_eq!(call(Some(FakeJobs { broken: true }), method, uri).await, (StatusCode::INTERNAL_SERVER_ERROR, expected), "{uri}");
+
+            let (status, body) = call(None, method, uri).await;
+            assert_eq!((status, &body["code"]), (StatusCode::SERVICE_UNAVAILABLE, &json!("JOB_QUEUE_UNAVAILABLE")), "{uri}");
+        }
+    }
+
+    #[tokio::test]
+    async fn replies_are_plain_json() {
+        let ok = |method, uri| async move {
+            let (status, body) = call(Some(FakeJobs { broken: false }), method, uri).await;
+            assert_eq!(status, StatusCode::OK, "{uri}");
+            body
+        };
+        let mail = json!({ "name": "mail", "pending": 1, "active": 2, "completed": 3, "failed": 4, "delayed": 5 });
+        assert_eq!(ok("GET", "/queues").await, json!({ "queues": [mail] }));
+        assert_eq!(ok("GET", "/queues/mail/stats").await, mail);
+        assert_eq!(ok("POST", "/queues/mail/purge").await, json!({ "removed": 3 }));
+        assert_eq!(ok("DELETE", "/jobs/7").await, json!({ "message": "cancel 7" }));
+        assert_eq!(ok("POST", "/jobs/7/retry").await, json!({ "message": "retry 7" }));
+        assert_eq!(ok("POST", "/dlq/7/retry").await, json!({ "message": "retry-dlq 7" }));
+        assert_eq!(ok("POST", "/dlq/purge").await, json!({ "removed": 0 }));
+        assert_eq!(ok("GET", "/dashboard").await["total_jobs"], 9);
+        assert_eq!(ok("GET", "/dashboard/throughput").await["period"], "hour");
+        assert_eq!(ok("GET", "/dashboard/activity").await, json!([]));
+        assert_eq!(ok("GET", "/workers").await, json!([]));
+        // The queue in the path wins over the one in the query; paging defaults to 0 and 50.
+        assert_eq!(ok("GET", "/queues/mail/jobs").await, json!({ "jobs": [], "total": 1, "offset": 0, "limit": 50 }));
+        assert_eq!(ok("GET", "/jobs?offset=2&limit=3").await, json!({ "jobs": [], "total": 0, "offset": 2, "limit": 3 }));
+        assert_eq!(ok("GET", "/dlq?offset=4").await["offset"], 4);
+    }
+
+    #[tokio::test]
+    async fn unknown_job_and_malformed_query_are_client_errors() {
+        let (status, body) = call(Some(FakeJobs { broken: false }), "GET", "/jobs/7").await;
+        assert_eq!((status, body), (StatusCode::NOT_FOUND, json!({ "error": "Job 7 not found", "code": "NOT_FOUND" })));
+        // Reported even where no queue is connected.
+        assert_eq!(call(None, "GET", "/jobs?limit=many").await.0, StatusCode::BAD_REQUEST);
+    }
 }

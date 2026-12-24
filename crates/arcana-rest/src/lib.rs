@@ -1336,15 +1336,16 @@ mod tests {
     // Rate limiting (production router assembly: `build_router`)
     // =============================================================================
 
+    /// Application state on mock services, for controller tests.
+    pub(crate) fn state_for(config: Arc<SecurityConfig>) -> AppState {
+        AppState::new(Arc::new(MockUserService::new()), Arc::new(MockAuthService::new(config)))
+    }
+
     fn production_router(limiter: Option<arcana_resilience::RateLimiter>) -> Router {
         let config = create_test_security_config();
         let token_provider = Arc::new(TokenProvider::new(config.clone()).expect("test JWT secret"));
-        let state = AppState::new(
-            Arc::new(MockUserService::new()),
-            Arc::new(MockAuthService::new(config)),
-        );
         build_router(
-            state,
+            state_for(config),
             AuthMiddlewareState::new(token_provider),
             &arcana_config::ServerConfig::default(),
             limiter,
