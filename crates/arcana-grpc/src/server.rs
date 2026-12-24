@@ -1,7 +1,7 @@
 //! gRPC server setup.
 
 use crate::di::{health_server, job_queue_server, worker_server};
-use arcana_proto::{auth, user};
+use arcana_proto::{auth::auth_service_server::AuthServiceServer, user::user_service_server::UserServiceServer};
 use crate::services::{AuthGrpcService, UserGrpcService};
 use arcana_proto::internal_auth::InternalAuth;
 use arcana_proto::tls::TlsConfigBuilder;
@@ -13,7 +13,7 @@ use arcana_core::ArcanaResult;
 use arcana_service::{AuthService, UserService};
 use std::net::SocketAddr;
 use std::sync::Arc;
-use tonic::service::interceptor::InterceptedService;
+use tonic::service::{interceptor::InterceptedService, Routes};
 use tonic::transport::{Server, ServerTlsConfig};
 use tokio_stream::wrappers::TcpListenerStream;
 use tracing::info;
@@ -132,49 +132,42 @@ impl GrpcServer {
     /// Returns `ArcanaError::Configuration` if the TLS configuration cannot be applied, and
     /// `ArcanaError::Internal` if the server terminates with a transport error.
     pub async fn serve_with_listener(self, listener: tokio::net::TcpListener) -> ArcanaResult<()> {
-        let tls_status = if self.tls_config.is_some() { "with TLS" } else { "without TLS" };
         info!(
             "Starting gRPC server on {} {} (rate limit {})",
             self.addr,
-            tls_status,
+            if self.tls_config.is_some() { "with TLS" } else { "without TLS" },
             if self.rate_limiter.is_some() { "on" } else { "off" }
         );
 
-        // Create service implementations
-        let user_grpc_service = UserGrpcService::new(self.user_service);
-        let auth_grpc_service = AuthGrpcService::new(self.auth_service);
-
-        let mut builder = Server::builder();
-
-        // Apply TLS if configured
-        if let Some(tls_config) = self.tls_config {
-            builder = builder.tls_config(tls_config).map_err(|e| {
-                arcana_core::ArcanaError::Configuration(format!("Failed to configure TLS: {e}"))
-            })?;
-        }
-
-        let internal = self.auth.internal.server_interceptor();
-        let jwt = require_jwt_interceptor(self.auth.token_provider);
-
-        builder
+        transport(self.tls_config)?
             .layer(RateLimitLayer::new(self.rate_limiter))
-            .add_service(health_server())
-            .add_service(user::user_service_server::UserServiceServer::with_interceptor(
-                user_grpc_service,
-                internal.clone(),
-            ))
-            .add_service(auth::auth_service_server::AuthServiceServer::with_interceptor(
-                auth_grpc_service,
-                internal.clone(),
-            ))
-            .add_service(InterceptedService::new(job_queue_server(), jwt))
-            .add_service(InterceptedService::new(worker_server(), internal))
+            .add_routes(service_routes(self.user_service, self.auth_service, self.auth))
             .serve_with_incoming(TcpListenerStream::new(listener))
             .await
-            .map_err(|e| arcana_core::ArcanaError::Internal(format!("gRPC server error: {e}")))?;
-
-        Ok(())
+            .map_err(|e| arcana_core::ArcanaError::Internal(format!("gRPC server error: {e}")))
     }
+}
+
+/// Builds the transport, with TLS if it is configured.
+fn transport(tls_config: Option<ServerTlsConfig>) -> ArcanaResult<Server> {
+    match tls_config {
+        Some(tls_config) => Server::builder().tls_config(tls_config).map_err(|e| {
+            arcana_core::ArcanaError::Configuration(format!("Failed to configure TLS: {e}"))
+        }),
+        None => Ok(Server::builder()),
+    }
+}
+
+/// Mounts every service behind the credential it requires (see [`GrpcAuth`]).
+fn service_routes(user_service: Arc<dyn UserService>, auth_service: Arc<dyn AuthService>, auth: GrpcAuth) -> Routes {
+    let internal = auth.internal.server_interceptor();
+    let jwt = require_jwt_interceptor(auth.token_provider);
+
+    Routes::new(health_server())
+        .add_service(UserServiceServer::with_interceptor(UserGrpcService::new(user_service), internal.clone()))
+        .add_service(AuthServiceServer::with_interceptor(AuthGrpcService::new(auth_service), internal.clone()))
+        .add_service(InterceptedService::new(job_queue_server(), jwt))
+        .add_service(InterceptedService::new(worker_server(), internal))
 }
 
 /// Simple gRPC server without service injection (for testing/health only).
