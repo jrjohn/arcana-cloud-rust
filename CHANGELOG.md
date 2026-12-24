@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.6.5](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.6.4...v1.6.5) (2026-12-24)
+
+
+### Bug Fixes
+
+* **deps:** update rust crate thiserror to v2.0.24 ([#366](https://github.com/jrjohn/arcana-cloud-rust/issues/366)) ([9ebe678](https://github.com/jrjohn/arcana-cloud-rust/commit/9ebe67888ba9e28528c9911b2292015a9a48afcb))
+* **docker:** build on the same Debian release as the runtime image ([#365](https://github.com/jrjohn/arcana-cloud-rust/issues/365)) ([8bccd97](https://github.com/jrjohn/arcana-cloud-rust/commit/8bccd9786f7b1b376daa0304b31c35888ca44ca2))
+
 ## [1.6.4](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.6.3...v1.6.4) (2026-12-23)
 
 
