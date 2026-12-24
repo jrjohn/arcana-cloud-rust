@@ -914,15 +914,15 @@ append "$REST_DIR/src/controllers/mod.rs" "pub mod ${s}_controller;"
 # ---------------------------------------------------------------- rest: router + OpenAPI
 insert_after "$REST_DIR/src/router.rs" '\+ HasComponent<dyn TokenProviderInterface>' "
         + HasComponent<dyn ${SVC}::${P}Service>"
-insert_after "$REST_DIR/src/router.rs" '\.nest\("/jobs", jobs_controller::router\(\)\)' "
-        .nest(\"/${URL}\", crate::controllers::${s}_controller::router().with_state(module.resolve()))"
+insert_after "$REST_DIR/src/router.rs" 'let features = Router::new\(\);' "
+    let features = features.nest(\"/${URL}\", crate::controllers::${s}_controller::router().with_state(module.resolve()));"
 insert_after "$REST_DIR/src/openapi.rs" 'crate::controllers::health_controller::liveness_check,' "
         crate::controllers::${s}_controller::list_${s},
         crate::controllers::${s}_controller::create_${s},
         crate::controllers::${s}_controller::get_${s},
         crate::controllers::${s}_controller::update_${s},
         crate::controllers::${s}_controller::delete_${s},"
-insert_after "$REST_DIR/src/openapi.rs" 'UserListResponse,(?=\s*\)\s*\),\s*modifiers)' "
+insert_after "$REST_DIR/src/openapi.rs" '// User DTOs\n.*?\bUserListResponse,' "
             ${SVC}::Create${P}Request,
             ${SVC}::Update${P}Request,
             ${SVC}::${P}Response,

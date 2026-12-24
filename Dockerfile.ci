@@ -16,6 +16,8 @@ COPY proto proto
 COPY config config
 COPY migrations migrations
 RUN cargo build --release -p arcana-server
+# For the test lane (docker-compose.test.yml); after the build, so an edit does not rebuild it.
+COPY tools tools
 
 # Healthcheck helpers: one static busybox serves as `wget` (compose HTTP checks)
 # and `nc` (gRPC port checks) — no shell, no package manager in the runtime.

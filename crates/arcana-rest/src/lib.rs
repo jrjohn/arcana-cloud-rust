@@ -1350,7 +1350,15 @@ mod tests {
             AuthMiddlewareState::new(token_provider),
             &arcana_config::ServerConfig::default(),
             limiter,
+            Router::new().route("/feature", axum::routing::get(|| async { "feature" })),
         )
+    }
+
+    #[tokio::test]
+    async fn feature_routes_share_the_api_rate_limit() {
+        let router = production_router(Some(arcana_resilience::RateLimiter::with_burst(1, 1)));
+        assert_eq!(api_status(&router, "/api/v1/feature").await, StatusCode::OK);
+        assert_eq!(api_status(&router, "/api/v1/feature").await, StatusCode::TOO_MANY_REQUESTS);
     }
 
     async fn api_status(router: &Router, uri: &str) -> StatusCode {

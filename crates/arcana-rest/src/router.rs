@@ -50,18 +50,24 @@ where
     // Create app state by resolving services from module
     let state = AppState::from_module(module).with_plugins(plugins);
 
-    build_router(state, auth_state, server_config, RateLimiter::from_config(rate_limit))
+    // Features with their own state. `tools/new-feature.sh` adds one line below per feature.
+    let features = Router::new();
+
+    build_router(state, auth_state, server_config, RateLimiter::from_config(rate_limit), features)
 }
 
 /// Assembles the application router from already-resolved state.
 ///
 /// `limiter` guards `/api/v1/*` (answering `429` when exhausted); health
 /// probes, Swagger and `/` are never limited. `None` disables limiting.
+/// `features` holds further `/api/v1` routes; the same limit and auth
+/// middleware apply to them.
 pub fn build_router(
     state: AppState,
     auth_state: AuthMiddlewareState,
     server_config: &ServerConfig,
     limiter: Option<RateLimiter>,
+    features: Router<AppState>,
 ) -> Router {
     // Create CORS layer
     let cors = create_cors_layer(server_config);
@@ -72,6 +78,7 @@ pub fn build_router(
         .nest("/users", user_controller::router())
         .nest("/jobs", jobs_controller::router())
         .nest("/plugins", plugin_controller::router())
+        .merge(features)
         .layer(middleware::from_fn_with_state(auth_state, auth_middleware))
         .with_state(state);
     // Outermost on the API: a flood is refused before any auth work.

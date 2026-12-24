@@ -36,6 +36,9 @@ services:
           -p arcana-jobs -p arcana-plugin-runtime -p arcana-server \
           --test redis_backend --test wasm_execution --test redis_jobs --test plugin_server 2>&1 \
           || RC=1
+        # The feature generator edits real files, so a refactoring can break it unseen:
+        # generate two features in a copy, build the server and run their controller tests.
+        sh /app/tools/check-new-feature.sh 2>&1 || { echo "NEW-FEATURE CHECK FAILED"; RC=1; }
         cargo clippy --workspace --lib --bins --message-format=json \
           > /app/clippy-report.json 2> /app/clippy-stderr.txt || true
         echo "clippy report: $$(wc -l < /app/clippy-report.json) json lines"
