@@ -163,6 +163,7 @@ dependencies = [
  "prost-types",
  "reqwest",
  "serde",
+ "serde_json",
  "shaku",
  "tempfile",
  "tokio",

@@ -1,12 +1,12 @@
 //! Authentication gRPC service implementation.
 
+use crate::mappers::{auth_to_proto, claims_to_proto, login_from_proto, register_from_proto, to_status};
 use arcana_proto::{auth, common};
-use arcana_proto::convert::{role_to_proto as to_proto_role};
-use arcana_service::dto::{LoginRequest, RefreshTokenRequest, RegisterRequest};
+use arcana_service::dto::RefreshTokenRequest;
 use arcana_service::AuthService;
 use std::sync::Arc;
 use tonic::{Request, Response, Status};
-use tracing::{debug, error};
+use tracing::debug;
 
 /// Authentication gRPC service implementation.
 pub struct AuthGrpcService {
@@ -29,21 +29,13 @@ impl auth::auth_service_server::AuthService for AuthGrpcService {
         let req = request.into_inner();
         debug!("gRPC Register: {}", req.username);
 
-        let register_request = RegisterRequest {
-            username: req.username,
-            email: req.email,
-            password: req.password,
-            first_name: req.first_name.filter(|s| !s.is_empty()),
-            last_name: req.last_name.filter(|s| !s.is_empty()),
-        };
-
         let response = self
             .auth_service
-            .register(register_request)
+            .register(register_from_proto(req))
             .await
             .map_err(to_status)?;
 
-        Ok(Response::new(to_proto_auth_response(response)))
+        Ok(Response::new(auth_to_proto(response)))
     }
 
     async fn login(
@@ -53,19 +45,13 @@ impl auth::auth_service_server::AuthService for AuthGrpcService {
         let req = request.into_inner();
         debug!("gRPC Login: {}", req.username_or_email);
 
-        let login_request = LoginRequest {
-            username_or_email: req.username_or_email,
-            password: req.password,
-            device_id: req.device_id.filter(|s| !s.is_empty()),
-        };
-
         let response = self
             .auth_service
-            .login(login_request)
+            .login(login_from_proto(req))
             .await
             .map_err(to_status)?;
 
-        Ok(Response::new(to_proto_auth_response(response)))
+        Ok(Response::new(auth_to_proto(response)))
     }
 
     async fn refresh_token(
@@ -85,7 +71,7 @@ impl auth::auth_service_server::AuthService for AuthGrpcService {
             .await
             .map_err(to_status)?;
 
-        Ok(Response::new(to_proto_auth_response(response)))
+        Ok(Response::new(auth_to_proto(response)))
     }
 
     async fn validate_token(
@@ -101,13 +87,7 @@ impl auth::auth_service_server::AuthService for AuthGrpcService {
             .await
             .map_err(to_status)?;
 
-        Ok(Response::new(auth::ValidateTokenResponse {
-            valid: true,
-            user_id: claims.user_id().map(|id| id.to_string()),
-            username: Some(claims.username.clone()),
-            role: Some(to_proto_role(claims.role).into()),
-            expires_at: Some(claims.exp as i64),
-        }))
+        Ok(Response::new(claims_to_proto(&claims)))
     }
 
     async fn logout(
@@ -133,41 +113,3 @@ impl auth::auth_service_server::AuthService for AuthGrpcService {
         Err(Status::unauthenticated("No authentication context available"))
     }
 }
-
-// Helper functions
-
-fn to_status(err: arcana_core::ArcanaError) -> Status {
-    use arcana_core::ArcanaError;
-
-    error!("gRPC auth error: {:?}", err);
-
-    match err {
-        ArcanaError::NotFound { .. } => Status::not_found(err.to_string()),
-        ArcanaError::Validation(msg) => Status::invalid_argument(msg),
-        ArcanaError::Conflict(msg) => Status::already_exists(msg),
-        ArcanaError::Unauthorized(_) => Status::unauthenticated("Unauthorized"),
-        ArcanaError::Forbidden(msg) => Status::permission_denied(msg),
-        ArcanaError::InvalidCredentials => Status::unauthenticated("Invalid credentials"),
-        ArcanaError::InvalidToken(msg) => Status::unauthenticated(msg),
-        ArcanaError::RateLimitExceeded => Status::resource_exhausted(err.to_string()),
-        _ => Status::internal(err.to_string()),
-    }
-}
-
-fn to_proto_auth_response(response: arcana_service::dto::AuthResponse) -> auth::AuthResponse {
-    auth::AuthResponse {
-        access_token: response.access_token,
-        refresh_token: response.refresh_token,
-        token_type: response.token_type,
-        expires_in: response.expires_in,
-        user: Some(auth::AuthUserInfo {
-            id: response.user.id.to_string(),
-            username: response.user.username,
-            email: response.user.email,
-            role: to_proto_role(response.user.role).into(),
-            first_name: response.user.first_name,
-            last_name: response.user.last_name,
-        }),
-    }
-}
-

@@ -8,6 +8,7 @@
 pub mod clients;
 pub mod di;
 pub mod interceptors;
+pub mod mappers;
 pub mod server;
 pub mod services;
 
@@ -23,7 +24,7 @@ pub use arcana_proto::tls;
 
 #[cfg(test)]
 mod tests {
-    use arcana_proto::{auth, common, user};
+    use arcana_proto::{auth, common, internal_auth::InternalAuth, user};
     use super::services::{AuthGrpcService, UserGrpcService};
     use arcana_config::SecurityConfig;
     use arcana_core::{ArcanaError, ArcanaResult, Page, PageRequest, UserId};
@@ -617,13 +618,14 @@ mod tests {
     // Rate limiting over a real tonic server (`GrpcServer::serve_with_listener`)
     // =============================================================================
 
+    fn internal_auth() -> InternalAuth {
+        InternalAuth::new("rate-limit-test-shared-secret-0123456789abcdef").unwrap()
+    }
+
     async fn start_server(rate_limit: &arcana_config::RateLimitConfig) -> String {
         let config = create_test_security_config();
         let grpc_auth = super::GrpcAuth {
-            internal: arcana_proto::internal_auth::InternalAuth::new(
-                "rate-limit-test-shared-secret-0123456789abcdef",
-            )
-            .unwrap(),
+            internal: internal_auth(),
             token_provider: Arc::new(TokenProvider::new(config.clone()).unwrap()),
         };
         let server = super::GrpcServer::new(
@@ -681,5 +683,86 @@ mod tests {
         for _ in 0..5 {
             assert_eq!(queue_stats_code(&url).await, tonic::Code::Unauthenticated);
         }
+    }
+
+    // =============================================================================
+    // Remote clients against that server (the controller tier's view of a layered deployment)
+    // =============================================================================
+
+    async fn unlimited_server() -> String {
+        start_server(&arcana_config::RateLimitConfig { enabled: false, requests_per_second: 1, burst: 1 }).await
+    }
+
+    #[tokio::test]
+    async fn remote_user_client_reaches_every_user_call() {
+        let client = super::create_remote_user_service(&unlimited_server().await, &internal_auth()).await.unwrap();
+
+        let created = client
+            .create_user(CreateUserRequest {
+                username: "alice".into(),
+                email: "alice@example.com".into(),
+                password: "password123".into(),
+                first_name: Some("Alice".into()),
+                last_name: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!((created.username.as_str(), created.first_name.as_deref()), ("alice", Some("Alice")));
+
+        let id = created.id;
+        assert_eq!(client.get_user(id).await.unwrap().email, "alice@example.com");
+        assert_eq!(client.get_user_by_username("alice").await.unwrap().id, id);
+        assert_eq!(client.list_users(PageRequest::new(0, 10)).await.unwrap().users[0].id, id);
+        assert!(client.username_exists("alice").await.unwrap());
+        assert!(!client.email_exists("nobody@example.com").await.unwrap());
+
+        let names = UpdateUserRequest { first_name: Some("Al".into()), last_name: None, avatar_url: None };
+        assert_eq!(client.update_user(id, names).await.unwrap().id, id);
+        let role = UpdateUserRoleRequest { role: arcana_core::UserRole::Admin };
+        assert_eq!(client.update_user_role(id, role).await.unwrap().id, id);
+        let status = UpdateUserStatusRequest { status: arcana_core::UserStatus::Suspended, reason: None };
+        assert_eq!(client.update_user_status(id, status).await.unwrap().id, id);
+
+        client.delete_user(id).await.unwrap();
+        assert!(matches!(client.get_user(id).await, Err(ArcanaError::NotFound { .. })));
+    }
+
+    #[tokio::test]
+    async fn remote_auth_client_reaches_every_auth_call() {
+        let client = super::create_remote_auth_service(&unlimited_server().await, &internal_auth()).await.unwrap();
+
+        let registered = client
+            .register(RegisterRequest {
+                username: "alice".into(),
+                email: "alice@example.com".into(),
+                password: "password123".into(),
+                first_name: None,
+                last_name: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(registered.user.username, "alice");
+
+        let claims = client.validate_token(&registered.access_token).await.unwrap();
+        assert_eq!((claims.user_id(), claims.username.as_str()), (Some(registered.user.id), "alice"));
+        assert_eq!(client.get_current_user(&claims).await.unwrap().id, registered.user.id);
+
+        let refresh = RefreshTokenRequest { refresh_token: registered.refresh_token };
+        assert!(!client.refresh_token(refresh).await.unwrap().access_token.is_empty());
+        client.logout(registered.user.id).await.unwrap();
+
+        let unknown = LoginRequest { username_or_email: "nobody".into(), password: "x".into(), device_id: None };
+        assert!(matches!(client.login(unknown).await, Err(ArcanaError::InvalidCredentials)));
+    }
+
+    #[tokio::test]
+    async fn user_and_auth_calls_need_the_internal_secret() {
+        let url = unlimited_server().await;
+        let wrong = InternalAuth::new("another-shared-secret-0123456789abcdefghij").unwrap();
+
+        let users = super::create_remote_user_service(&url, &wrong).await.unwrap();
+        assert!(matches!(users.get_user(UserId::new()).await, Err(ArcanaError::InvalidCredentials)));
+        let auth = super::create_remote_auth_service(&url, &wrong).await.unwrap();
+        assert!(matches!(auth.validate_token("x").await, Err(ArcanaError::InvalidCredentials)));
     }
 }
