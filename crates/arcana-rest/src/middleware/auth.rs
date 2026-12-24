@@ -6,7 +6,7 @@ use arcana_security::{Claims, ClaimsExt, TokenProvider, TokenProviderInterface};
 use axum::{
     body::Body,
     extract::State,
-    http::{header::AUTHORIZATION, Request, StatusCode},
+    http::{header::AUTHORIZATION, HeaderMap, Request, StatusCode},
     middleware::Next,
     response::Response,
 };
@@ -34,6 +34,16 @@ impl AuthMiddlewareState {
     }
 }
 
+/// Claims of the `Bearer` access token in `headers`, if it carries a valid one.
+fn bearer_claims(headers: &HeaderMap, token_provider: &dyn TokenProviderInterface) -> Option<Claims> {
+    let token = headers.get(AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ")?;
+    token_provider
+        .validate_access_token(token)
+        .inspect(|claims| debug!("Authenticated user: {}", claims.username))
+        .inspect_err(|e| debug!("Token validation failed: {}", e))
+        .ok()
+}
+
 /// Authentication middleware that validates JWT tokens.
 ///
 /// This middleware extracts the token from the Authorization header,
@@ -49,27 +59,8 @@ pub async fn auth_middleware(
     mut request: Request<Body>,
     next: Next,
 ) -> Result<Response, StatusCode> {
-    // Extract authorization header
-    let auth_header = request
-        .headers()
-        .get(AUTHORIZATION)
-        .and_then(|h| h.to_str().ok());
-
-    if let Some(auth_header) = auth_header {
-        if let Some(token) = auth_header.strip_prefix("Bearer ") {
-            // Validate token
-            match state.token_provider.validate_access_token(token) {
-                Ok(claims) => {
-                    debug!("Authenticated user: {}", claims.username);
-                    request.extensions_mut().insert(claims);
-                }
-                Err(e) => {
-                    debug!("Token validation failed: {}", e);
-                    // Don't reject - just don't add claims
-                    // The handler can decide if auth is required
-                }
-            }
-        }
+    if let Some(claims) = bearer_claims(request.headers(), state.token_provider.as_ref()) {
+        request.extensions_mut().insert(claims);
     }
 
     Ok(next.run(request).await)

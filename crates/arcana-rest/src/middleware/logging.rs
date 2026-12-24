@@ -2,11 +2,11 @@
 
 use axum::{
     body::Body,
-    http::Request,
+    http::{Method, Request, StatusCode, Uri},
     middleware::Next,
     response::Response,
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tracing::info;
 
 /// Request logging middleware.
@@ -20,9 +20,11 @@ pub async fn logging_middleware(
 
     let response = next.run(request).await;
 
-    let duration = start.elapsed();
-    let status = response.status();
+    log_completed(&method, &uri, response.status(), start.elapsed());
+    response
+}
 
+fn log_completed(method: &Method, uri: &Uri, status: StatusCode, duration: Duration) {
     info!(
         target: "http",
         method = %method,
@@ -31,6 +33,4 @@ pub async fn logging_middleware(
         duration_ms = %duration.as_millis(),
         "HTTP request completed"
     );
-
-    response
 }

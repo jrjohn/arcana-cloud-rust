@@ -140,14 +140,7 @@ pub async fn get_user(
 
     let user_id = parse_user_id(&id)?;
 
-    // Users can view themselves, admins can view anyone
-    let current_user_id = user.user_id().ok_or_else(|| {
-        AppError(ArcanaError::Internal(MISSING_USER_ID_MSG.to_string()))
-    })?;
-
-    if current_user_id != user_id {
-        user.require_role(UserRole::Moderator)?;
-    }
+    user.require_self_or_role(user_id, UserRole::Moderator)?;
 
     let response = state.user_service.get_user(user_id).await?;
     ok(response)
@@ -192,14 +185,7 @@ pub async fn update_user(
 
     let user_id = parse_user_id(&id)?;
 
-    // Users can update themselves, admins can update anyone
-    let current_user_id = user.user_id().ok_or_else(|| {
-        AppError(ArcanaError::Internal(MISSING_USER_ID_MSG.to_string()))
-    })?;
-
-    if current_user_id != user_id {
-        user.require_role(UserRole::Admin)?;
-    }
+    user.require_self_or_role(user_id, UserRole::Admin)?;
 
     let response = state.user_service.update_user(user_id, request).await?;
     ok(response)

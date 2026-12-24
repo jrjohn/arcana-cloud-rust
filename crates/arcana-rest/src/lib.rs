@@ -5,6 +5,7 @@
 
 pub mod controllers;
 pub mod extractors;
+mod mappers;
 pub mod middleware;
 pub mod openapi;
 pub mod responses;
