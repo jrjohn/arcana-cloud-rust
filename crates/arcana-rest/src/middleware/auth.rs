@@ -1,6 +1,8 @@
 //! Authentication middleware.
 
-use arcana_security::{Claims, TokenProvider, TokenProviderInterface};
+use crate::{extractors::AuthenticatedUser, responses::AppError};
+use arcana_core::UserRole;
+use arcana_security::{Claims, ClaimsExt, TokenProvider, TokenProviderInterface};
 use axum::{
     body::Body,
     extract::State,
@@ -153,4 +155,18 @@ mod tests {
         let state = AuthMiddlewareState::new(provider as Arc<dyn TokenProviderInterface>);
         let _cloned = state.clone();
     }
+}
+
+/// Lets only administrators through: `401` without a valid token, `403` below
+/// `Admin`. Needs [`auth_middleware`] outside it.
+///
+/// For routers whose every route is for administrators; a route added later is
+/// covered without anyone having to remember the check.
+///
+/// # Errors
+///
+/// Returns an [`AppError`] wrapping `Forbidden` if the caller is below `Admin`.
+pub async fn require_admin(user: AuthenticatedUser, request: Request<Body>, next: Next) -> Result<Response, AppError> {
+    user.require_role(UserRole::Admin)?;
+    Ok(next.run(request).await)
 }

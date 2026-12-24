@@ -533,18 +533,22 @@ The server registers one cron job itself: `purge-completed-jobs` (hourly, `jobs.
 
 ### Job Queue REST API
 
+Administrators only (`401` without a token, `403` below admin).
+
+> **Experimental:** no process connects its queue to these endpoints yet, so they answer `503`; the `scheduled` ones are placeholders that always report success.
+
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/api/jobs/queues` | GET | List queues with stats |
-| `/api/jobs/queues/:name/stats` | GET | Queue statistics |
-| `/api/jobs/jobs` | GET | Search jobs |
-| `/api/jobs/jobs/:id` | GET | Get job details |
-| `/api/jobs/jobs/:id` | DELETE | Cancel job |
-| `/api/jobs/jobs/:id/retry` | POST | Retry failed job |
-| `/api/jobs/dlq` | GET | List DLQ jobs |
-| `/api/jobs/dlq/:id/retry` | POST | Retry DLQ job |
-| `/api/jobs/dashboard` | GET | Dashboard stats |
-| `/api/jobs/scheduled` | GET | List scheduled jobs |
+| `/api/v1/jobs/queues` | GET | List queues with stats |
+| `/api/v1/jobs/queues/:name/stats` | GET | Queue statistics |
+| `/api/v1/jobs/jobs` | GET | Search jobs |
+| `/api/v1/jobs/jobs/:id` | GET | Get job details |
+| `/api/v1/jobs/jobs/:id` | DELETE | Cancel job |
+| `/api/v1/jobs/jobs/:id/retry` | POST | Retry failed job |
+| `/api/v1/jobs/dlq` | GET | List DLQ jobs |
+| `/api/v1/jobs/dlq/:id/retry` | POST | Retry DLQ job |
+| `/api/v1/jobs/dashboard` | GET | Dashboard stats |
+| `/api/v1/jobs/scheduled` | GET | List scheduled jobs |
 
 ### Job Queue Metrics
 

@@ -1377,4 +1377,48 @@ mod tests {
             assert_eq!(api_status(&router, "/api/v1/users").await, StatusCode::UNAUTHORIZED);
         }
     }
+
+    // =============================================================================
+    // Job management authorisation
+    // =============================================================================
+
+    #[tokio::test]
+    async fn every_job_route_is_for_administrators_only() {
+        let router = production_router(None);
+        let tokens = TokenProvider::new(create_test_security_config()).unwrap();
+        let token = |user: User| {
+            tokens.generate_tokens(user.id, &user.username, user.email.as_str(), user.role).unwrap().access_token
+        };
+        let (user, admin) = (token(create_test_user()), token(create_admin_user()));
+
+        // Read from the source, so a new route cannot be left out of this test.
+        let source = include_str!("controllers/jobs_controller.rs");
+        let routes: Vec<(&str, &str)> = source
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix(".route(\""))
+            .map(|route| {
+                let (path, handler) = route.split_once("\", ").expect("one route per line");
+                (path, handler.split_once('(').expect("method router").0)
+            })
+            .collect();
+        assert!(routes.len() >= 19, "{routes:?}");
+
+        for (path, method) in routes {
+            let uri = format!("/api/v1/jobs{}", path.replace(['{', '}'], ""));
+            let status = |token: Option<&str>| {
+                let mut request = Request::builder().method(method.to_uppercase().as_str()).uri(&uri);
+                if let Some(token) = token {
+                    request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+                }
+                let response = router.clone().oneshot(request.body(Body::empty()).unwrap());
+                async { response.await.unwrap().status() }
+            };
+            assert_eq!(status(None).await, StatusCode::UNAUTHORIZED, "{method} {uri}");
+            assert_eq!(status(Some("forged")).await, StatusCode::UNAUTHORIZED, "{method} {uri}");
+            assert_eq!(status(Some(&user)).await, StatusCode::FORBIDDEN, "{method} {uri}");
+            // Past the check: no queue is connected in this process, or a stub.
+            let reached = status(Some(&admin)).await;
+            assert!([StatusCode::SERVICE_UNAVAILABLE, StatusCode::OK].contains(&reached), "{method} {uri}: {reached}");
+        }
+    }
 }

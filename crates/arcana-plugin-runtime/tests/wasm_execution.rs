@@ -154,8 +154,10 @@ async fn runaway_plugin_is_stopped_by_its_fuel_budget() {
 
 #[tokio::test]
 async fn runaway_plugin_is_stopped_by_the_time_limit_when_fuel_is_plentiful() {
-    let manager = manager(&PluginConfig { fuel_per_call: u64::MAX, execution_timeout_secs: 1, ..config() });
-    // Bulk memory is the case fuel misses: one unit however much it moves.
+    // Bulk memory is the case fuel misses: this budget lasts far longer than the
+    // time limit. It is finite so that without a time limit the test fails
+    // (`CPU budget exhausted`) instead of hanging.
+    let manager = manager(&PluginConfig { fuel_per_call: 100_000_000, execution_timeout_secs: 1, ..config() });
     let fill = "(loop (memory.fill (i32.const 8192) (i32.const 0) (i32.const 50000)) (br 0)) (unreachable)";
     let id = start(&manager, service("spin", "", fill)).await;
     let started = Instant::now();
@@ -174,7 +176,7 @@ async fn a_start_function_that_never_returns_is_refused() {
 #[tokio::test(flavor = "current_thread")]
 async fn a_busy_plugin_does_not_stall_other_requests() {
     let manager = Arc::new(manager(&PluginConfig {
-        fuel_per_call: u64::MAX,
+        fuel_per_call: 30_000_000_000,
         execution_timeout_secs: 2,
         max_concurrent_calls: 1,
         ..config()

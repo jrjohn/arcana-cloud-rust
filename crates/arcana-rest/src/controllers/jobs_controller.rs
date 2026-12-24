@@ -4,15 +4,16 @@ use arcana_jobs::{JobId, JobSearchQuery, JobStatus as JobStatusEnum, ThroughputP
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
+    middleware,
     response::IntoResponse,
     routing::{delete, get, post},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::state::AppState;
+use crate::{middleware::require_admin, state::AppState};
 
-/// Create the jobs router.
+/// Create the jobs router. Every route is for administrators only.
 pub fn router() -> Router<AppState> {
     Router::new()
         // Queue operations
@@ -40,6 +41,7 @@ pub fn router() -> Router<AppState> {
         .route("/scheduled/{name}/trigger", post(trigger_scheduled_job))
         .route("/scheduled/{name}/enable", post(enable_scheduled_job))
         .route("/scheduled/{name}/disable", post(disable_scheduled_job))
+        .route_layer(middleware::from_fn(require_admin))
 }
 
 // ============================================================================

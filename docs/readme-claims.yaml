@@ -209,6 +209,17 @@ claims:
     tests:
       - crates/arcana-server/tests/redis_jobs.rs
       - scheduler_and_worker_roles_share_a_real_redis
+  - id: jobs-rest-admin-only
+    readme: "Administrators only (`401` without a token, `403` below admin)"
+    wired:
+      - symbol: require_admin
+        from: crates/arcana-rest/src/controllers/jobs_controller.rs
+    tests:
+      - every_job_route_is_for_administrators_only
+  - id: jobs-rest
+    readme: "no process connects its queue to these endpoints yet"
+    status: experimental
+    tests: []
   - id: rest
     readme: "REST for browsers, gRPC for services"
     wired:
