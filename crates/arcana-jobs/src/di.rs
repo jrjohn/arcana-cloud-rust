@@ -38,6 +38,18 @@ pub trait JobQueueInterface: Interface + Send + Sync {
     /// Get statistics for all configured queues.
     async fn get_all_queue_stats(&self) -> JobResult<Vec<QueueStats>>;
 
+    /// Get statistics for the named queues, or for all of them if none is named.
+    async fn get_stats_of(&self, queue_names: &[String]) -> JobResult<Vec<QueueStats>> {
+        if queue_names.is_empty() {
+            return self.get_all_queue_stats().await;
+        }
+        let mut stats = Vec::with_capacity(queue_names.len());
+        for queue_name in queue_names {
+            stats.push(self.get_queue_stats(queue_name).await?);
+        }
+        Ok(stats)
+    }
+
     /// Get aggregate dashboard statistics.
     async fn get_dashboard_stats(&self) -> JobResult<DashboardStats>;
 
@@ -90,6 +102,28 @@ pub trait JobQueueInterface: Interface + Send + Sync {
         error: &str,
         should_retry: bool,
     ) -> JobResult<(bool, bool)>;
+
+    /// Mark a job as complete and count it for the worker that ran it.
+    async fn complete_for_worker(&self, worker_id: &str, job_id: &JobId, result: Option<String>) -> JobResult<()> {
+        self.complete_job(job_id, result).await?;
+        self.worker_registry().record_job_processed(worker_id);
+        Ok(())
+    }
+
+    /// Mark a job as failed and count it for the worker that ran it.
+    ///
+    /// Returns the same pair as [`Self::fail_job`].
+    async fn fail_for_worker(
+        &self,
+        worker_id: &str,
+        job_id: &JobId,
+        error: &str,
+        should_retry: bool,
+    ) -> JobResult<(bool, bool)> {
+        let outcome = self.fail_job(job_id, error, should_retry).await?;
+        self.worker_registry().record_job_failed(worker_id);
+        Ok(outcome)
+    }
 }
 
 /// Job queue service implementation.

@@ -246,6 +246,23 @@ pub struct QueueStats {
     pub delayed: u64,
 }
 
+impl QueueStats {
+    /// Sums `stats` into one entry named `total`.
+    #[must_use]
+    pub fn total(stats: &[Self]) -> Self {
+        let sum = |count: fn(&Self) -> u64| stats.iter().map(count).sum();
+        Self {
+            queue: "total".to_string(),
+            pending: sum(|s| s.pending),
+            active: sum(|s| s.active),
+            completed: sum(|s| s.completed),
+            failed: sum(|s| s.failed),
+            dead_letter: sum(|s| s.dead_letter),
+            delayed: sum(|s| s.delayed),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -13,6 +13,7 @@ pub mod server;
 pub mod services;
 
 pub use clients::*;
+pub use mappers::{job_status_to_proto, priority_to_proto, proto_to_priority};
 pub use server::*;
 pub use services::*;
 pub use arcana_proto::{TlsConfigBuilder, build_client_tls_from_ca, build_client_tls_from_config};

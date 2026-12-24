@@ -34,7 +34,7 @@ Paths use `crates/*-<layer>` because `new-app.sh` renames the `arcana-` prefix.
 |---|---|---|---|
 | Entry + DI | `crates/*-server/src/main.rs`, `crates/*-server/src/di.rs`, `crates/*-grpc/src/di.rs` | startup, Shaku `module!` definitions | everything; the only place that names `*Impl` types |
 | REST boundary | `crates/*-rest/src/controllers/<x>_controller.rs`, `router.rs`, `openapi.rs`, `extractors/`, `middleware/`, `responses/` | Axum handlers: extract → call service trait → wrap DTO | service traits + DTOs, core, security |
-| gRPC boundary | `crates/*-grpc/src/services/`, `clients/`, `interceptors/`; messages in `proto/` → `crates/*-proto` | Tonic services and clients | service traits + DTOs, proto, core |
+| gRPC boundary | `crates/*-grpc/src/services/`, `clients/`, `interceptors/`, conversions in `mappers/`; messages in `proto/` → `crates/*-proto` | Tonic services and clients | service traits + DTOs, proto, core |
 | Service | trait `crates/*-service/src/<x>_service.rs`; impl `src/impl/<x>_service_impl.rs`; `src/dto/`, `src/mappers/`, `src/cache/` | business rules, validation, DTO mapping | repository traits, core, security, config |
 | Repository | traits in `crates/*-repository/src/traits.rs`; impls in `src/impl/<x>_repository_impl.rs`; gRPC-backed in `src/remote/` | domain-level data access, coordinates DAOs | DAO traits, core |
 | DAO | trait `crates/*-repository/src/dao/<x>_dao.rs`; impl `src/dao/impl/mysql/<x>_dao_impl.rs`; schema in `migrations/` | one data source per impl, SQLx queries | core, `DatabasePoolInterface` |
