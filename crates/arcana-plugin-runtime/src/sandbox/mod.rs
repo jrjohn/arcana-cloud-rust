@@ -4,8 +4,8 @@
 //!   function a plugin could call to reach files, sockets, environment
 //!   variables, clocks or randomness, and no way to grant one.
 //! - **CPU.** Every call gets a fuel budget (instructions) and a wall-clock
-//!   deadline. Fuel alone is not enough: one bulk-memory instruction costs one
-//!   unit however many bytes it moves.
+//!   deadline. Fuel bounds work, not time: how long a budget lasts depends on
+//!   the host and on how busy it is.
 //! - **Memory.** Linear memory, table size and native stack are capped.
 //! - **Isolation.** Every call runs in a fresh store, so nothing leaks from one
 //!   request to the next.

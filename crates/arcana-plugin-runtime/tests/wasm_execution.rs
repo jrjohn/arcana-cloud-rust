@@ -154,12 +154,10 @@ async fn runaway_plugin_is_stopped_by_its_fuel_budget() {
 
 #[tokio::test]
 async fn runaway_plugin_is_stopped_by_the_time_limit_when_fuel_is_plentiful() {
-    // Bulk memory is the case fuel misses: this budget lasts far longer than the
-    // time limit. It is finite so that without a time limit the test fails
-    // (`CPU budget exhausted`) instead of hanging.
-    let manager = manager(&PluginConfig { fuel_per_call: 100_000_000, execution_timeout_secs: 1, ..config() });
-    let fill = "(loop (memory.fill (i32.const 8192) (i32.const 0) (i32.const 50000)) (br 0)) (unreachable)";
-    let id = start(&manager, service("spin", "", fill)).await;
+    // This budget lasts several times the time limit. It is finite so that
+    // without a time limit the test fails (`CPU budget exhausted`), not hangs.
+    let manager = manager(&PluginConfig { fuel_per_call: 30_000_000_000, execution_timeout_secs: 1, ..config() });
+    let id = start(&manager, service("spin", "", "(loop (br 0)) (unreachable)")).await;
     let started = Instant::now();
     assert_execution_error(&call(&manager, &id).await, "time limit exceeded");
     assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
