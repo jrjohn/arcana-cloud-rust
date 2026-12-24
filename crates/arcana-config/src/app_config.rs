@@ -415,30 +415,40 @@ impl SecurityConfigInterface for SecurityConfig {
 
 /// Plugin configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PluginConfig {
-    /// Enable plugin system.
+    /// Enable plugin system. Off by default.
     pub enabled: bool,
-    /// Plugin directory path.
+    /// Directory whose `*.wasm` files are loaded at startup.
     pub directory: String,
-    /// Enable plugin hot reload.
+    /// Reserved: hot reload is not implemented.
     pub hot_reload: bool,
-    /// Plugin execution timeout in seconds.
+    /// Wall-clock limit of one plugin call in seconds.
     pub execution_timeout_secs: u64,
-    /// Maximum plugin memory in bytes.
+    /// Instruction budget of one plugin call (roughly one unit each).
+    pub fuel_per_call: u64,
+    /// Maximum linear memory of one plugin call in bytes.
     pub max_memory_bytes: u64,
-    /// Enable plugin signature verification.
+    /// Plugin calls that may run at the same time; more are answered `429`.
+    pub max_concurrent_calls: usize,
+    /// Load only modules with a valid `.sig` file by one of `trusted_keys`.
     pub verify_signatures: bool,
+    /// Ed25519 public keys (hex, 32 bytes) allowed to sign plugins.
+    pub trusted_keys: Vec<String>,
 }
 
 impl Default for PluginConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             directory: "./plugins".to_string(),
-            hot_reload: true,
-            execution_timeout_secs: 30,
+            hot_reload: false,
+            execution_timeout_secs: 5,
+            fuel_per_call: 100_000_000,
             max_memory_bytes: 64 * 1024 * 1024, // 64MB
+            max_concurrent_calls: 8,
             verify_signatures: true,
+            trusted_keys: Vec::new(),
         }
     }
 }
@@ -742,9 +752,10 @@ mod tests {
     #[test]
     fn test_plugin_config_default() {
         let config = PluginConfig::default();
-        assert!(config.enabled);
+        assert!(!config.enabled, "plugins must be opt-in");
         assert_eq!(config.directory, "./plugins");
-        assert!(config.hot_reload);
+        assert!(!config.hot_reload);
+        assert!(config.verify_signatures);
         assert_eq!(config.max_memory_bytes, 64 * 1024 * 1024);
     }
 

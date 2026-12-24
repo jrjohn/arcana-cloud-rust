@@ -23,7 +23,7 @@
 </p>
 <!-- arch-rank END -->
 
-Enterprise-grade Rust microservices framework implementing Clean Architecture with dual-protocol support (REST/gRPC), a Wasmtime plugin runtime, and circuit breaker + retry + timeout on every call between tiers. Every feature claim below is either wired into the running server with a test, or marked **Experimental** on the same line; the machine-readable list is [`docs/readme-claims.yaml`](docs/readme-claims.yaml). Achieves **2.1x performance improvement** with gRPC over HTTP/JSON.
+Enterprise-grade Rust microservices framework implementing Clean Architecture with dual-protocol support (REST/gRPC), sandboxed WebAssembly plugins, and circuit breaker + retry + timeout on every call between tiers. Every feature claim below is either wired into the running server with a test, or marked **Experimental** on the same line; the machine-readable list is [`docs/readme-claims.yaml`](docs/readme-claims.yaml). Achieves **2.1x performance improvement** with gRPC over HTTP/JSON.
 
 ---
 
@@ -145,9 +145,9 @@ mindmap
       2.1x Speedup
     WASM Plugins
       Wasmtime Runtime
-      Sandboxed Execution (fuel + memory cap, no imports)
+      Sandboxed Execution (CPU + time + memory cap, no imports)
+      Signature Verification (Ed25519)
       Hot Reload (Experimental: not implemented)
-      Signature Verification (Experimental: not implemented)
     Job Queue
       Redis Backend
       Priority Queues
@@ -269,127 +269,79 @@ Tests: `api_requests_over_quota_get_429_and_probes_are_not_limited` (`crates/arc
 
 ## Plugin System (WASM)
 
-`arcana-plugin-runtime` compiles and runs core WebAssembly modules with Wasmtime: `PluginManager::install_plugin` compiles the module, rejects any module that imports host functions, and reads its JSON descriptor from the exports `arcana_descriptor_ptr` / `arcana_descriptor_len`; `call_plugin` runs an export of an active plugin in a fresh store with a fuel budget and a memory cap; `initialize` loads every `*.wasm` in the plugin directory (tests: `crates/arcana-plugin-runtime/tests/wasm_execution.rs`).
-
-> **Experimental:** the plugin manager is not started by `arcana-server` yet, there is no `/api/v1/plugins` route, and the lifecycle hooks (`on_enable` / `on_event`), extension points, hot reload and signature verification shown below are design, not implemented. `plugins/arcana-audit-plugin` uses the planned Rust API and is not loadable by the current ABI.
-
-### Plugin Architecture
+With `plugins.enabled = true`, the process that serves the REST API (monolithic, or the controller layer) loads every `*.wasm` file in `plugins.directory` at startup, starts it, serves calls to it under `/api/v1/plugins`, and stops it on shutdown. **Plugins are off by default.**
 
 ```mermaid
 flowchart LR
-    subgraph Host["Host Application"]
-        RUNTIME[Plugin Runtime<br/>Wasmtime]
-        MANAGER[Plugin Manager]
-        API[Plugin API]
-    end
-
-    subgraph Plugins["WASM Plugins"]
-        P1[Audit Plugin]
-        P2[Custom Plugin]
-        P3[Analytics Plugin]
-    end
-
-    subgraph Extensions["Extension Points"]
-        E1[Event Handlers]
-        E2[HTTP Interceptors]
-        E3[Scheduled Tasks]
-        E4[Custom Services]
-    end
-
-    MANAGER --> RUNTIME
-    RUNTIME --> P1
-    RUNTIME --> P2
-    RUNTIME --> P3
-
-    P1 --> E1
-    P2 --> E2
-    P3 --> E3
-    P2 --> E4
-
-    API -.-> RUNTIME
-
-    style Host fill:#dcfce7
-    style Plugins fill:#fce7f3
-    style Extensions fill:#e0f2fe
+    REST["REST /api/v1/plugins"] --> SVC[PluginService] --> RT["PluginRuntime<br/>(lifecycle, limits)"]
+    DIR["plugins/*.wasm + *.wasm.sig"] -->|"verify, compile, start"| RT
+    RT -->|"fresh instance per call"| SB["Wasmtime sandbox"]
 ```
 
-### Plugin Lifecycle (Experimental: hooks not implemented)
+### Try it
 
-```mermaid
-sequenceDiagram
-    participant Manager as Plugin Manager
-    participant Runtime as Wasmtime Runtime
-    participant Plugin as WASM Plugin
+[`plugins/examples/echo.wat`](plugins/examples/echo.wat) is a complete plugin in WebAssembly text format. The server loads binaries only, so assemble it first:
 
-    Manager->>Runtime: Load WASM module
-    Runtime->>Plugin: Instantiate
-    Plugin-->>Runtime: PluginDescriptor
-
-    Manager->>Runtime: Enable plugin
-    Runtime->>Plugin: on_enable()
-    Plugin-->>Runtime: Ok(())
-
-    Note over Manager,Plugin: Plugin Active
-
-    Manager->>Runtime: Handle event
-    Runtime->>Plugin: on_event(data)
-    Plugin-->>Runtime: Response
-
-    Manager->>Runtime: Disable plugin
-    Runtime->>Plugin: on_disable()
-    Plugin-->>Runtime: Ok(())
-```
-
-### Extension Points (Experimental: design only)
-
-| Extension | Description | Use Case |
-|-----------|-------------|----------|
-| **Event Handlers** | React to domain events | Audit logging, notifications |
-| **HTTP Interceptors** | Pre/post request processing | Auth, logging, transformation |
-| **Scheduled Tasks** | Periodic execution | Cleanup, reports, sync |
-| **Custom Services** | Register new endpoints | Feature extensions |
-
-### Creating a Plugin
-
-```rust
-use arcana_plugin_api::{Plugin, PluginDescriptor, ExtensionPoint};
-
-pub struct AuditPlugin {
-    descriptor: PluginDescriptor,
-}
-
-impl Plugin for AuditPlugin {
-    fn descriptor(&self) -> &PluginDescriptor {
-        &self.descriptor
-    }
-
-    fn on_enable(&mut self) -> Result<(), String> {
-        println!("Audit plugin enabled");
-        Ok(())
-    }
-
-    fn on_disable(&mut self) -> Result<(), String> {
-        println!("Audit plugin disabled");
-        Ok(())
-    }
-
-    fn on_event(&mut self, event: &str, data: &[u8]) -> Result<Vec<u8>, String> {
-        // Handle domain events
-        println!("Event: {} with {} bytes", event, data.len());
-        Ok(vec![])
-    }
-
-    fn extension_points(&self) -> Vec<ExtensionPoint> {
-        vec![ExtensionPoint::EventHandler("user.*".to_string())]
-    }
-}
-```
-
-Compile to WASM:
 ```bash
-cargo build --target wasm32-wasi --release -p arcana-audit-plugin
-cp target/wasm32-wasi/release/arcana_audit_plugin.wasm plugins/
+wasm-tools parse plugins/examples/echo.wat -o plugins/echo.wasm
+
+# Unsigned modules: fine on a laptop, see "Whom you trust" for anything else.
+ARCANA_PLUGINS__ENABLED=true ARCANA_PLUGINS__VERIFY_SIGNATURES=false cargo run -p arcana-server
+
+curl -X POST localhost:8080/api/v1/plugins/echo/invoke/greet \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"name":"Ada"}'
+# "data": {"method":"greet","params":{"name":"Ada"}}
 ```
+
+### Writing a plugin
+
+A plugin is a core WebAssembly module, in any language that can produce one, **without imports** (so not a WASI target) and with these exports:
+
+| Export | Signature | Purpose |
+|--------|-----------|---------|
+| `memory` | memory | Required |
+| `arcana_descriptor_ptr`, `arcana_descriptor_len` | `() -> i32` | Required. Where the JSON `PluginDescriptor` (`key`, `name`, `version`, `description`, `author`, `min_platform_version`) is |
+| `arcana_on_enable`, `arcana_on_disable` | `() -> i32` | Optional start / stop hook. Non-zero from `arcana_on_enable` refuses to start |
+| `arcana_alloc` | `(len: i32) -> i32` | Where the host may write a request of `len` bytes |
+| `arcana_service_invoke` | `(ptr: i32, len: i32) -> i64` | **Service extension.** Gets `{"method": ..., "params": ...}`, returns `ptr << 32 \| len` of `{"ok": ...}` or `{"error": "message"}` |
+
+`min_platform_version` is informational; it is not checked.
+
+### What the sandbox guarantees
+
+Tested with hostile modules in `crates/arcana-plugin-runtime/tests/wasm_execution.rs`, and against the running server in `crates/arcana-server/tests/plugin_server.rs`.
+
+| Limit | How |
+|-------|-----|
+| No files, network, environment, clock | A module that imports anything is refused. There is no setting to grant access |
+| CPU | `plugins.fuel_per_call` (about one unit per instruction) |
+| Time | `plugins.execution_timeout_secs`, wall clock |
+| Memory | `plugins.max_memory_bytes` per call; tables and stack are capped too |
+| Concurrency | `plugins.max_concurrent_calls`; further calls get `429` |
+| Payload | 1 MiB per request and per reply; 16 MiB per module file |
+| Isolation | Every call gets a fresh instance: a plugin keeps no state between calls, including from `arcana_on_enable` |
+
+A plugin that traps or exceeds a limit answers `502` for that call; other requests are not affected. A module that is invalid or fails to start is skipped with the reason in the log and in `GET /api/v1/plugins`; the server starts without it. Compiling a module is not metered, which is one more reason to load only modules you trust.
+
+### Whom you trust
+
+`plugins.verify_signatures` is **on** by default: a module loads only if `<name>.wasm.sig` holds the hex-encoded Ed25519 signature of the file by a key in `plugins.trusted_keys` (hex-encoded raw public keys). Enabling plugins without a key is a startup error. With OpenSSL 3:
+
+```bash
+openssl genpkey -algorithm ed25519 -out plugin-key.pem        # keep this off the server
+openssl pkey -in plugin-key.pem -pubout -outform DER | tail -c 32 | xxd -p -c 64    # -> trusted_keys
+openssl pkeyutl -sign -rawin -inkey plugin-key.pem -in plugins/echo.wasm | xxd -p -c 128 > plugins/echo.wasm.sig
+```
+
+With `verify_signatures = false`, modules are trusted by directory access: everyone who can write to `plugins.directory` can run code in the sandbox. A signature proves who built a module, not that it is current: an older signed version can be put back.
+
+Listing, enabling and disabling need the admin role; invoking needs any signed-in user. Enable / disable is kept in memory, per process: it does not survive a restart or reach other replicas.
+
+### Not implemented
+
+> **Experimental:** the Rust `Plugin` trait with `on_event`, and the event handler, HTTP interceptor, scheduled task, REST / gRPC / SSR extension points in `arcana-plugin-api`, are design only: nothing calls them. `plugins/arcana-audit-plugin` is written against that API and cannot be loaded.
+
+> **Experimental:** hot reload (`plugins.hot_reload`) is not implemented; restart the server to pick up changed files.
 
 ---
 
@@ -467,7 +419,7 @@ flowchart TB
 | **Deduplication** | A second enqueue with a held unique key is refused (`JobError::Duplicate`) until the first completes or `Job::unique_ttl` expires |
 | **Job Timeout** | Per-job `TIMEOUT_SECS`, capped by the worker-wide `job_timeout_secs` |
 | **Queue Backends** | `jobs.backend = "redis"` (default, shared by all replicas) or `"memory"` (single container without Redis; jobs lost on restart) |
-| **Redis-backed delay / dedup / leader lock** | **Experimental:** same contract, implemented with `ZADD`/`SET NX EX`, but CI has no Redis so this path is not exercised by a test |
+| **Redis-backed delay / dedup / leader lock** | Same contract across processes, as atomic Lua scripts: a due job goes to one worker, one of several concurrent duplicates is accepted, a standby scheduler takes over when the leader's lock expires. A job held by a worker that crashes is not recovered automatically |
 | **Prometheus Metrics** | Worker pool records dequeued / completed / failed / timed-out counters and job duration on `/metrics` |
 
 ### Defining a Job
@@ -609,7 +561,13 @@ of the worker / scheduler roles (test: `crates/arcana-server/src/job_metrics_tes
 | `arcana_job_wait_time_seconds` | Summary | `queue`, `job_name` |
 | `arcana_role_up` | Gauge | `role` |
 
-> **Experimental:** `arcana_jobs_enqueued_total`, `arcana_jobs_retried_total` and `arcana_jobs_dead_lettered_total` are recorded by the Redis queue, but no Redis-backed test covers them yet.
+With the Redis backend, the queue also records these, in the process that caused them (enqueued: usually the scheduler; the others: the worker). Test: `crates/arcana-server/tests/redis_jobs.rs`.
+
+| Metric | Type | Labels |
+|--------|------|--------|
+| `arcana_jobs_enqueued_total` | Counter | `queue`, `job_name`, `priority` |
+| `arcana_jobs_retried_total` | Counter | `queue`, `job_name`, `attempt` |
+| `arcana_jobs_dead_lettered_total` | Counter | `queue`, `job_name`, `reason` |
 
 ### Kubernetes Deployment
 
@@ -724,7 +682,17 @@ curl -X POST http://localhost:8080/api/v1/auth/register \
 |--------|----------|-------------|
 | GET | `/health` | Health check |
 | GET | `/metrics` | Prometheus metrics (worker / scheduler roles only; **Experimental** on API roles) |
-| GET | `/api/v1/plugins` | **Experimental:** not routed yet |
+
+### Plugins
+
+`404` unless `plugins.enabled = true`.
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/v1/plugins` | Loaded and refused plugins (admin only) |
+| POST | `/api/v1/plugins/:key/enable` | Start a plugin (admin only) |
+| POST | `/api/v1/plugins/:key/disable` | Stop a plugin (admin only) |
+| POST | `/api/v1/plugins/:key/invoke/:method` | Call the plugin's service extension |
 
 ### gRPC Services
 
@@ -917,9 +885,10 @@ ARCANA_SECURITY__JWT_ACCESS_EXPIRATION_SECS=3600
 ARCANA_SERVER__REST_PORT=8080
 ARCANA_SERVER__GRPC_PORT=9090
 
-# Plugins
+# Plugins (off by default)
 ARCANA_PLUGINS__ENABLED=true
 ARCANA_PLUGINS__DIRECTORY=./plugins
+ARCANA_PLUGINS__TRUSTED_KEYS=<hex Ed25519 public key>[,<another>]
 
 # Observability
 ARCANA_OBSERVABILITY__LOG_LEVEL=info
@@ -1034,7 +1003,8 @@ open tarpaulin-report.html
 | User Management | 19 | ✅ |
 | Authorization (RBAC) | 4 | ✅ |
 | Circuit Breaker / Retry / Timeout (fault injection over real gRPC) | 6 | ✅ |
-| WASM plugin execution | 4 | ✅ |
+| WASM plugin sandbox (hostile modules) and plugins in the running server | 25 | ✅ |
+| Job queue and scheduler on a real Redis | 14 | ✅ |
 | Rate Limiting (REST 429 / gRPC RESOURCE_EXHAUSTED, library) | 13 | ✅ |
 | Configuration | 2 | ✅ |
 | DTOs & Validation | 32 | ✅ |
@@ -1201,7 +1171,7 @@ open tarpaulin-report.html
 
 - **Zero-Cost Abstractions**: Rust's compile-time guarantees with no runtime overhead
 - **Type-Safe gRPC**: Protocol Buffers with compile-time verification
-- **WASM Plugin Sandboxing**: no imports, per-call fuel and memory cap (server integration **Experimental**)
+- **WASM Plugin Sandboxing**: no imports, per-call CPU, time and memory cap, signed modules
 - **Memory Safety**: No garbage collection, predictable performance
 - **Async-First**: Tokio-based async runtime for high concurrency
 - **Resilience between tiers**: circuit breaker + retry (exponential backoff, transient errors only) + timeout on every repository-tier call, tuned under `[resilience]`
@@ -1220,7 +1190,7 @@ open tarpaulin-report.html
 - **Repository Pattern**: Abstract data access with trait-based interfaces
 - **Circuit Breaker**: Fail-fast with half-open recovery on remote repository calls
 - **Rate Limiting**: token bucket on every inbound REST `/api/v1` request and gRPC call (`429` / `RESOURCE_EXHAUSTED`), tuned under `[rate_limit]`
-- **Plugin Architecture**: Wasmtime runtime (server integration Experimental)
+- **Plugin Architecture**: WebAssembly modules loaded at startup, called through the REST API
 - **Dual Protocol**: REST for external, gRPC for internal
 
 ---

@@ -4,7 +4,7 @@
 //! Services are resolved from a Shaku module and stored in the state.
 
 use arcana_jobs::JobQueueInterface;
-use arcana_service::{AuthService, UserService};
+use arcana_service::{AuthService, PluginService, UserService};
 use shaku::{HasComponent, Module};
 use std::sync::Arc;
 
@@ -20,6 +20,8 @@ pub struct AppState {
     pub auth_service: Arc<dyn AuthService>,
     /// Job queue interface (optional, only available when Redis is configured).
     pub job_queue: Option<Arc<dyn JobQueueInterface>>,
+    /// Plugin service (`None` while `plugins.enabled` is false).
+    pub plugin_service: Option<Arc<dyn PluginService>>,
 }
 
 impl AppState {
@@ -32,6 +34,7 @@ impl AppState {
             user_service,
             auth_service,
             job_queue: None,
+            plugin_service: None,
         }
     }
 
@@ -45,6 +48,7 @@ impl AppState {
             user_service,
             auth_service,
             job_queue: Some(job_queue),
+            plugin_service: None,
         }
     }
 
@@ -60,6 +64,7 @@ impl AppState {
             user_service: module.resolve(),
             auth_service: module.resolve(),
             job_queue: None,
+            plugin_service: None,
         }
     }
 
@@ -72,6 +77,14 @@ impl AppState {
             user_service: module.resolve(),
             auth_service: module.resolve(),
             job_queue: Some(job_queue),
+            plugin_service: None,
         }
+    }
+
+    /// Sets the plugin service; `None` leaves the plugin endpoints answering `404`.
+    #[must_use]
+    pub fn with_plugins(mut self, plugin_service: Option<Arc<dyn PluginService>>) -> Self {
+        self.plugin_service = plugin_service;
+        self
     }
 }

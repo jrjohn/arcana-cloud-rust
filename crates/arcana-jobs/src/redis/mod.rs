@@ -2,6 +2,7 @@
 
 mod queue;
 mod scheduler_store;
+mod scripts;
 
 pub use queue::RedisJobQueue;
 pub use scheduler_store::RedisSchedulerStore;
@@ -9,6 +10,7 @@ pub use scheduler_store::RedisSchedulerStore;
 use crate::config::RedisConfig;
 use crate::error::{JobError, JobResult};
 use deadpool_redis::{Config, Pool, Runtime};
+use std::time::Duration;
 use tracing::info;
 
 /// Create a Redis connection pool.
@@ -23,11 +25,17 @@ pub async fn create_pool(config: &RedisConfig) -> JobResult<Pool> {
     info!("Creating Redis connection pool for job queue...");
 
     let cfg = Config::from_url(&config.url);
+    // Bounded on purpose: an unreachable Redis must surface as an error, so a
+    // scheduler that lost it steps down instead of hanging as "leader".
+    let timeout = Some(Duration::from_secs(config.connect_timeout_secs.max(1)));
 
     let pool = cfg
         .builder()
         .map_err(|e| JobError::Configuration(format!("Invalid Redis config: {e}")))?
         .max_size(config.pool_size)
+        .create_timeout(timeout)
+        .wait_timeout(timeout)
+        .recycle_timeout(timeout)
         .runtime(Runtime::Tokio1)
         .build()
         .map_err(|e| JobError::Configuration(format!("Failed to create pool: {e}")))?;

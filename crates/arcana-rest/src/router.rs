@@ -1,7 +1,7 @@
 //! Main application router.
 
 use crate::{
-    controllers::{auth_controller, health_controller, jobs_controller, user_controller},
+    controllers::{auth_controller, health_controller, jobs_controller, plugin_controller, user_controller},
     middleware::{auth_middleware, logging_middleware, rate_limited, AuthMiddlewareState},
     openapi::ApiDoc,
     state::AppState,
@@ -9,7 +9,7 @@ use crate::{
 use arcana_config::{RateLimitConfig, ServerConfig};
 use arcana_resilience::RateLimiter;
 use arcana_security::TokenProviderInterface;
-use arcana_service::{AuthService, UserService};
+use arcana_service::{AuthService, PluginService, UserService};
 use axum::{
     middleware,
     routing::get,
@@ -30,7 +30,13 @@ use utoipa_swagger_ui::SwaggerUi;
 ///
 /// This is the preferred way to create the router, using Shaku for dependency injection.
 /// The module must provide `UserService`, `AuthService`, and `TokenProviderInterface` components.
-pub fn create_router<M>(module: &M, server_config: &ServerConfig, rate_limit: &RateLimitConfig) -> Router
+/// `plugins` is the started plugin service, or `None` when plugins are disabled.
+pub fn create_router<M>(
+    module: &M,
+    server_config: &ServerConfig,
+    rate_limit: &RateLimitConfig,
+    plugins: Option<Arc<dyn PluginService>>,
+) -> Router
 where
     M: Module
         + HasComponent<dyn UserService>
@@ -42,7 +48,7 @@ where
     let auth_state = AuthMiddlewareState::new(token_provider);
 
     // Create app state by resolving services from module
-    let state = AppState::from_module(module);
+    let state = AppState::from_module(module).with_plugins(plugins);
 
     build_router(state, auth_state, server_config, RateLimiter::from_config(rate_limit))
 }
@@ -65,6 +71,7 @@ pub fn build_router(
         .nest("/auth", auth_controller::router())
         .nest("/users", user_controller::router())
         .nest("/jobs", jobs_controller::router())
+        .nest("/plugins", plugin_controller::router())
         .layer(middleware::from_fn_with_state(auth_state, auth_middleware))
         .with_state(state);
     // Outermost on the API: a flood is refused before any auth work.

@@ -28,7 +28,6 @@ grpc_tls_enabled = true
 password_hash_cost = 14
 
 [plugins]
-hot_reload = false
 verify_signatures = true
 
 [ssr]

@@ -19,6 +19,7 @@ use arcana_server::di::{
     DatabaseResolver, RepositoryResolver, ServiceResolver,
 };
 use arcana_server::jobs_runtime;
+use arcana_server::plugins::PluginHost;
 use arcana_server::shutdown::wait_for_signal as shutdown_signal;
 
 #[tokio::main]
@@ -171,8 +172,10 @@ async fn run_monolithic(config: AppConfig, jobs_config: JobsConfig) -> ArcanaRes
     // Run migrations using the resolved database pool
     module.database_pool().run_migrations().await?;
 
+    let plugins = PluginHost::start(&config.plugins).await?;
+
     // Create REST router from module
-    let router = create_router(module.as_ref(), &config.server, &config.rate_limit);
+    let router = create_router(module.as_ref(), &config.server, &config.rate_limit, plugins.service());
 
     // Resolve services for gRPC server
     let user_service = module.user_service();
@@ -208,6 +211,7 @@ async fn run_monolithic(config: AppConfig, jobs_config: JobsConfig) -> ArcanaRes
     if let Some(jobs) = embedded_jobs {
         jobs.shutdown().await;
     }
+    plugins.shutdown().await;
     result?;
 
     info!("Server shutdown complete");
@@ -236,8 +240,11 @@ async fn run_controller_layer_grpc(config: AppConfig) -> ArcanaResult<()> {
     let token_provider: std::sync::Arc<dyn arcana_security::TokenProviderInterface> =
         std::sync::Arc::new(token_provider);
 
+    let plugins = PluginHost::start(&config.plugins).await?;
+
     // Create application state for REST
-    let app_state = arcana_rest::AppState::new(user_service, auth_service);
+    let app_state =
+        arcana_rest::AppState::new(user_service, auth_service).with_plugins(plugins.service());
 
     // Create REST router with state and token provider
     // Note: For controller layer, we use the legacy AppState approach
@@ -252,10 +259,13 @@ async fn run_controller_layer_grpc(config: AppConfig) -> ArcanaResult<()> {
         .await
         .map_err(|e| arcana_core::ArcanaError::Internal(format!("Failed to bind REST: {e}")))?;
 
-    axum::serve(listener, router)
+    let result = axum::serve(listener, router)
         .with_graceful_shutdown(shutdown_signal())
         .await
-        .map_err(|e| arcana_core::ArcanaError::Internal(format!("REST server error: {e}")))?;
+        .map_err(|e| arcana_core::ArcanaError::Internal(format!("REST server error: {e}")));
+
+    plugins.shutdown().await;
+    result?;
 
     info!("Controller layer shutdown complete");
     Ok(())
@@ -398,6 +408,7 @@ fn create_router_legacy(
     let api_router = Router::new()
         .nest("/auth", arcana_rest::controllers::auth_controller::router())
         .nest("/users", arcana_rest::controllers::user_controller::router())
+        .nest("/plugins", arcana_rest::controllers::plugin_controller::router())
         .layer(middleware::from_fn_with_state(auth_state.clone(), auth_middleware))
         .with_state(state.clone());
     let api_router = rate_limited(

@@ -44,12 +44,20 @@ grpc_tls_enabled = false
 password_hash_cost = 12
 
 [plugins]
-enabled = true
+# WebAssembly plugins, loaded from `directory` at startup by the process that
+# serves the REST API. ARCANA_PLUGINS__ENABLED=true turns them on.
+enabled = false
 directory = "./plugins"
-hot_reload = true
-execution_timeout_secs = 30
-max_memory_bytes = 67108864  # 64MB
-verify_signatures = false     # Disabled for development
+hot_reload = false            # Experimental: not implemented
+# Limits of one plugin call.
+execution_timeout_secs = 5
+fuel_per_call = 100000000     # roughly one unit per WebAssembly instruction
+max_memory_bytes = 67108864   # 64MB
+max_concurrent_calls = 8      # more are answered 429
+# Load only modules signed by one of `trusted_keys` (hex Ed25519 public keys).
+# With false, everyone who can write to `directory` can run code in the sandbox.
+verify_signatures = true
+trusted_keys = []
 
 [ssr]
 enabled = true

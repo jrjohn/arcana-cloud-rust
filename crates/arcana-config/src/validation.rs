@@ -35,6 +35,8 @@ pub enum ConfigValidationError {
     InvalidHashCost { value: u32, minimum: u32, maximum: u32 },
     /// Log level is invalid.
     InvalidLogLevel { value: String },
+    /// Plugin settings that cannot work or would silently weaken the sandbox.
+    InvalidPluginConfig { reason: String },
     /// Service URL required for layered deployment.
     MissingServiceUrl,
     /// Repository URL required for layered deployment.
@@ -103,6 +105,7 @@ impl fmt::Display for ConfigValidationError {
                     "Invalid log level: '{value}' (valid: trace, debug, info, warn, error)"
                 )
             }
+            Self::InvalidPluginConfig { reason } => write!(f, "Invalid plugin configuration: {reason}"),
             Self::MissingServiceUrl => {
                 write!(f, "Service URL required for controller layer in layered deployment")
             }
@@ -481,6 +484,23 @@ impl ConfigValidator {
                 value: 0,
             });
         }
+
+        let mut invalid = |reason: &str| {
+            result.add_error(ConfigValidationError::InvalidPluginConfig { reason: reason.to_string() });
+        };
+        if config.fuel_per_call == 0 {
+            invalid("plugins.fuel_per_call must be positive");
+        }
+        if config.max_concurrent_calls == 0 {
+            invalid("plugins.max_concurrent_calls must be positive");
+        }
+        if config.verify_signatures && config.trusted_keys.is_empty() {
+            invalid(
+                "plugins.verify_signatures needs at least one key in plugins.trusted_keys \
+                 (set verify_signatures = false only if everyone who can write to \
+                 plugins.directory may run code in the server)",
+            );
+        }
     }
 }
 
@@ -806,5 +826,34 @@ mod tests {
         let output = format_validation_errors(&errors);
         assert!(output.contains("JWT secret too short"));
         assert!(output.contains("Invalid port"));
+    }
+
+    #[test]
+    fn enabled_plugins_need_a_trusted_key_and_usable_limits() {
+        let plugin_errors = |change: fn(&mut crate::PluginConfig)| {
+            let mut config = valid_config();
+            config.plugins.enabled = true;
+            config.plugins.trusted_keys = vec!["ab".repeat(32)];
+            change(&mut config.plugins);
+            ConfigValidator::validate(&config)
+                .err()
+                .map(|errors| format_validation_errors(&errors))
+                .unwrap_or_default()
+        };
+
+        assert_eq!(plugin_errors(|_| {}), "");
+        assert_eq!(plugin_errors(|p| *p = crate::PluginConfig::default()), "", "disabled by default");
+        assert!(plugin_errors(|p| p.trusted_keys.clear()).contains("plugins.trusted_keys"));
+        assert!(plugin_errors(|p| p.fuel_per_call = 0).contains("plugins.fuel_per_call"));
+        assert!(plugin_errors(|p| p.max_concurrent_calls = 0).contains("plugins.max_concurrent_calls"));
+        assert!(plugin_errors(|p| p.execution_timeout_secs = 0).contains("plugins.execution_timeout_secs"));
+        // Turning verification off is a decision, so it is allowed.
+        assert_eq!(
+            plugin_errors(|p| {
+                p.trusted_keys.clear();
+                p.verify_signatures = false;
+            }),
+            ""
+        );
     }
 }

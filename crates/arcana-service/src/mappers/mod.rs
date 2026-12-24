@@ -3,6 +3,8 @@
 // Mappers are typically implemented as From/Into traits on the DTOs themselves.
 // This module can contain more complex mapping logic if needed.
 
+mod plugin_mapper;
+
 use arcana_core::Page;
 use crate::dto::{UserListResponse, UserResponse};
 use arcana_core::User;

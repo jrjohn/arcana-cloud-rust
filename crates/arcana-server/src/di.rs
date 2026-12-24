@@ -4,8 +4,10 @@
 //! - `MonolithicModule`: Full stack with local `MySQL` database
 //! - `DistributedServiceModule`: Service layer with remote repository via gRPC
 //! - `RepositoryModule`: Repository layer only (for distributed deployments)
+//! - `PluginModule`: WebAssembly plugins, in whichever process serves REST
 
-use arcana_config::{DatabaseConfig, RedisConfig, ResilienceConfig, SecurityConfig, SecurityConfigInterface};
+use arcana_config::{DatabaseConfig, PluginConfig, RedisConfig, ResilienceConfig, SecurityConfig, SecurityConfigInterface};
+use arcana_plugin_runtime::{PluginManager, PluginRuntime, PluginRuntimeImpl, PluginRuntimeImplParameters};
 use arcana_resilience::{ResilienceExecutor, ResilienceSettings};
 use arcana_core::{module, ArcanaResult, HasComponent};
 use arcana_repository::remote::{RemoteUserRepository, REMOTE_REPOSITORY_SERVICE};
@@ -15,7 +17,7 @@ use arcana_repository::{
     UserRepository, UserRepositoryImpl,
 };
 use arcana_security::{PasswordHasher, PasswordHasherInterface, TokenProvider, TokenProviderInterface};
-use arcana_service::{AuthService, AuthServiceComponent, CacheInterface, RedisCacheService, RedisCacheServiceParameters, UserService, UserServiceComponent};
+use arcana_service::{AuthService, AuthServiceComponent, CacheInterface, PluginService, PluginServiceImpl, RedisCacheService, RedisCacheServiceParameters, UserService, UserServiceComponent};
 use std::sync::Arc;
 
 // ============================================================================
@@ -34,6 +36,7 @@ use std::sync::Arc;
 mod shaku_modules {
     use super::{
         module, AuthServiceComponent, DatabasePool, MySqlUserDaoImpl, PasswordHasher,
+        PluginRuntimeImpl, PluginServiceImpl,
         RedisCacheService, RemoteUserRepository, SecurityConfig, TokenProvider,
         UserRepositoryImpl, UserServiceComponent,
     };
@@ -98,9 +101,22 @@ mod shaku_modules {
             providers = [],
         }
     }
+
+    // WebAssembly plugins. Separate from the modules above because it exists
+    // only when plugins are enabled, and because both the monolithic process
+    // and the controller layer (which has no module of its own) use it.
+    module! {
+        pub PluginModule {
+            components = [
+                PluginRuntimeImpl,
+                PluginServiceImpl,
+            ],
+            providers = [],
+        }
+    }
 }
 
-pub use shaku_modules::{DistributedServiceModule, MonolithicModule, RepositoryModule};
+pub use shaku_modules::{DistributedServiceModule, MonolithicModule, PluginModule, RepositoryModule};
 
 // ============================================================================
 // Module Builders
@@ -281,6 +297,22 @@ pub async fn build_repository_module(
     Ok(Arc::new(module))
 }
 
+/// Loads and starts the plugins in `config.directory` and wires them up.
+///
+/// # Errors
+///
+/// Returns [`arcana_core::ArcanaError::Configuration`] if the signature settings
+/// are unusable, or [`arcana_core::ArcanaError::PluginLoading`] if the directory
+/// cannot be read. A single bad plugin is reported, not an error.
+pub async fn build_plugin_module(config: &PluginConfig) -> ArcanaResult<Arc<PluginModule>> {
+    let manager = Arc::new(PluginManager::new(config)?);
+    manager.load_directory().await?;
+    let module = PluginModule::builder()
+        .with_component_parameters::<PluginRuntimeImpl>(PluginRuntimeImplParameters { manager })
+        .build();
+    Ok(Arc::new(module))
+}
+
 // ============================================================================
 // Module Resolution Helpers
 // ============================================================================
@@ -310,6 +342,25 @@ impl ServiceResolver for DistributedServiceModule {
     }
 
     fn auth_service(&self) -> Arc<dyn AuthService> {
+        self.resolve()
+    }
+}
+
+/// Trait for resolving the plugin components.
+pub trait PluginResolver {
+    /// Resolves the plugin service from the module.
+    fn plugin_service(&self) -> Arc<dyn PluginService>;
+
+    /// Resolves the plugin runtime from the module.
+    fn plugin_runtime(&self) -> Arc<dyn PluginRuntime>;
+}
+
+impl PluginResolver for PluginModule {
+    fn plugin_service(&self) -> Arc<dyn PluginService> {
+        self.resolve()
+    }
+
+    fn plugin_runtime(&self) -> Arc<dyn PluginRuntime> {
         self.resolve()
     }
 }

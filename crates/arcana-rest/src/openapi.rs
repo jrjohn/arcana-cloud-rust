@@ -5,7 +5,8 @@
 use arcana_core::{ErrorResponse, FieldError, UserRole, UserStatus, UserId};
 use arcana_service::{
     AuthResponse, AuthUserInfo, ChangePasswordRequest, CreateUserRequest, LoginRequest,
-    MessageResponse, PasswordResetConfirmRequest, PasswordResetRequest, RefreshTokenRequest,
+    MessageResponse, PasswordResetConfirmRequest, PasswordResetRequest, PluginListResponse,
+    PluginResponse, PluginStatus, RefreshTokenRequest, RejectedPluginResponse,
     RegisterRequest, UpdateUserRequest, UpdateUserRoleRequest, UpdateUserStatusRequest,
     UserListResponse, UserResponse,
 };
@@ -47,6 +48,11 @@ use utoipa::{Modify, OpenApi};
         crate::controllers::user_controller::update_user_role,
         crate::controllers::user_controller::update_user_status,
         crate::controllers::user_controller::change_password,
+        // Plugin endpoints
+        crate::controllers::plugin_controller::list_plugins,
+        crate::controllers::plugin_controller::enable_plugin,
+        crate::controllers::plugin_controller::disable_plugin,
+        crate::controllers::plugin_controller::invoke_plugin,
         // Health endpoints
         crate::controllers::health_controller::health_check,
         crate::controllers::health_controller::readiness_check,
@@ -69,6 +75,11 @@ use utoipa::{Modify, OpenApi};
             PasswordResetRequest,
             PasswordResetConfirmRequest,
             MessageResponse,
+            // Plugin DTOs
+            PluginListResponse,
+            PluginResponse,
+            PluginStatus,
+            RejectedPluginResponse,
             // User DTOs
             CreateUserRequest,
             UpdateUserRequest,
@@ -83,6 +94,7 @@ use utoipa::{Modify, OpenApi};
     tags(
         (name = "auth", description = "Authentication endpoints"),
         (name = "users", description = "User management endpoints"),
+        (name = "plugins", description = "WebAssembly plugin endpoints"),
         (name = "health", description = "Health check endpoints")
     )
 )]

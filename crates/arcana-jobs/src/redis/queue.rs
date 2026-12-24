@@ -1,6 +1,6 @@
 //! Redis job queue implementation.
 
-use super::{redis_index, redis_range_end, RedisKeys};
+use super::{redis_index, redis_range_end, scripts, RedisKeys};
 use crate::config::JobsConfig;
 use crate::error::{JobError, JobResult};
 use crate::job::{JobData, JobId, JobInfo};
@@ -47,6 +47,24 @@ impl RedisJobQueue {
         priority_component + time_component
     }
 
+    /// Sorted-set score for a point in time.
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "Redis sorted-set scores are f64; millisecond timestamps stay exact up to 2^53 ms"
+    )]
+    fn time_score(timestamp_ms: i64) -> f64 {
+        timestamp_ms as f64
+    }
+
+    /// Release the unique key of `job`, unless it expired and another job has
+    /// claimed it since.
+    async fn release_unique(&self, conn: &mut deadpool_redis::Connection, job: &JobData) -> JobResult<()> {
+        if let Some(unique_key) = &job.unique_key {
+            scripts::delete_if_owned(conn, &self.keys.unique(unique_key), job.id.as_str()).await?;
+        }
+        Ok(())
+    }
+
     /// Move delayed jobs to their queues.
     ///
     /// Entries that fail to deserialize are skipped, not reported.
@@ -72,14 +90,12 @@ impl RedisJobQueue {
                 let queue_key = self.keys.priority_queue(&job_data.queue);
                 let score = Self::priority_score(job_data.priority, job_data.scheduled_at.timestamp_millis());
 
-                let _: () = redis::pipe()
-                    .zrem(self.keys.delayed(), &job_json)
-                    .zadd(&queue_key, &job_json, score)
-                    .query_async(&mut *conn)
-                    .await?;
-
-                moved += 1;
-                debug!(job_id = %job_data.id, queue = %job_data.queue, "Moved delayed job to queue");
+                // Every worker polls the delayed set, so several see the same
+                // due job; only the one that removes it may queue it.
+                if scripts::promote(&mut conn, &self.keys.delayed(), &queue_key, &job_json, score).await? {
+                    moved += 1;
+                    debug!(job_id = %job_data.id, queue = %job_data.queue, "Moved delayed job to queue");
+                }
             }
         }
 
@@ -123,11 +139,8 @@ impl RedisJobQueue {
                         job_data.increment_attempt();
                         job_data.set_error(&JobError::Worker("Worker died".to_string()));
 
-                        // Requeue
+                        // Requeue (also clears the dead worker's active entry)
                         self.retry(&job_data).await?;
-
-                        // Remove from active
-                        let _: () = conn.hdel(self.keys.active(), &job_id).await?;
 
                         recovered += 1;
                         warn!(job_id = %job_id, worker_id = %worker_id, "Recovered stale job from dead worker");
@@ -152,60 +165,45 @@ impl JobQueue for RedisJobQueue {
 
         let mut conn = self.conn().await?;
 
-        // Claim the unique key atomically (SET NX EX): a separate EXISTS + SET
-        // lets two producers both see "free" and both enqueue.
-        if let Some(unique_key) = &job_data.unique_key {
-            let claimed: Option<String> = redis::cmd("SET")
-                .arg(self.keys.unique(unique_key))
-                .arg(job_id.as_str())
-                .arg("NX")
-                .arg("EX")
-                .arg(job_data.unique_ttl_secs.max(1))
-                .query_async(&mut *conn)
-                .await?;
-            if claimed.is_none() {
-                return Err(JobError::Duplicate(format!(
-                    "a job with unique key '{unique_key}' is already queued"
-                )));
-            }
-        }
-
-        // Store job data
-        let job_key = self.keys.job(job_id.as_str());
-        let _: () = conn.set(&job_key, &job_json).await?;
-
         let now = Utc::now().timestamp_millis();
-
-        if job_data.scheduled_at.timestamp_millis() > now {
-            // Delayed job - add to delayed queue
-            #[allow(
-                clippy::cast_precision_loss,
-                reason = "Redis sorted-set scores are f64; millisecond timestamps stay exact up to 2^53 ms"
-            )]
-            let score = job_data.scheduled_at.timestamp_millis() as f64;
-            let _: () = conn
-                .zadd(self.keys.delayed(), &job_json, score)
-                .await?;
-
-            debug!(
-                job_id = %job_id,
-                queue = %job_data.queue,
-                scheduled_at = %job_data.scheduled_at,
-                "Enqueued delayed job"
-            );
+        let scheduled_ms = job_data.scheduled_at.timestamp_millis();
+        let delayed = scheduled_ms > now;
+        let (set_key, score) = if delayed {
+            (self.keys.delayed(), Self::time_score(scheduled_ms))
         } else {
-            // Immediate job - add to priority queue
-            let queue_key = self.keys.priority_queue(&job_data.queue);
-            let score = Self::priority_score(job_data.priority, now);
-            let _: () = conn.zadd(&queue_key, &job_json, score).await?;
+            (self.keys.priority_queue(&job_data.queue), Self::priority_score(job_data.priority, now))
+        };
 
-            debug!(
-                job_id = %job_id,
-                queue = %job_data.queue,
-                priority = ?Priority::from(job_data.priority),
-                "Enqueued job"
-            );
+        // The unique key is claimed in the same step that stores the job: two
+        // producers cannot both see it free, and a producer that dies cannot
+        // leave the key held by a job that was never queued.
+        let unique = job_data
+            .unique_key
+            .as_ref()
+            .map(|key| (key, self.keys.unique(key)));
+        let admitted = scripts::enqueue(
+            &mut conn,
+            &self.keys.job(job_id.as_str()),
+            &set_key,
+            unique.as_ref().map(|(_, key)| (key.as_str(), job_data.unique_ttl_secs.max(1))),
+            (job_id.as_str(), &job_json, score),
+        )
+        .await?;
+        if !admitted {
+            let unique_key = unique.map_or("", |(key, _)| key.as_str());
+            return Err(JobError::Duplicate(format!(
+                "a job with unique key '{unique_key}' is already queued"
+            )));
         }
+
+        debug!(
+            job_id = %job_id,
+            queue = %job_data.queue,
+            priority = ?Priority::from(job_data.priority),
+            scheduled_at = %job_data.scheduled_at,
+            delayed,
+            "Enqueued job"
+        );
 
         JobMetrics::job_enqueued(
             &job_data.queue,
@@ -219,7 +217,9 @@ impl JobQueue for RedisJobQueue {
         let mut conn = self.conn().await?;
 
         // First, process any delayed jobs
-        let _ = self.process_delayed().await;
+        if let Err(e) = self.process_delayed().await {
+            warn!(error = %e, "Failed to promote delayed jobs");
+        }
 
         // Try to dequeue from each queue in order
         for queue_name in queues {
@@ -275,11 +275,7 @@ impl JobQueue for RedisJobQueue {
         if let Some(json) = job_json {
             if let Ok(job_data) = JobData::from_json(&json) {
                 // Add to completed set
-                #[allow(
-                    clippy::cast_precision_loss,
-                    reason = "Redis sorted-set scores are f64; millisecond timestamps stay exact up to 2^53 ms"
-                )]
-                let now = Utc::now().timestamp_millis() as f64;
+                let now = Self::time_score(Utc::now().timestamp_millis());
                 let _: () = conn
                     .zadd(self.keys.completed(), &json, now)
                     .await?;
@@ -288,10 +284,7 @@ impl JobQueue for RedisJobQueue {
                 let stats_key = self.keys.stats(&job_data.queue);
                 let _: () = conn.hincr(&stats_key, "completed", 1i64).await?;
 
-                // Clear unique key if set
-                if let Some(unique_key) = &job_data.unique_key {
-                    let _: () = conn.del(self.keys.unique(unique_key)).await?;
-                }
+                self.release_unique(&mut conn, &job_data).await?;
             }
         }
 
@@ -333,9 +326,6 @@ impl JobQueue for RedisJobQueue {
                 JobMetrics::job_dead_lettered(&job_data.queue, &job_data.name, error.metric_label());
             }
 
-            // Remove from active
-            let _: () = conn.hdel(self.keys.active(), job_id.as_str()).await?;
-
             // Update stats
             let stats_key = self.keys.stats(&job_data.queue);
             let _: () = conn.hincr(&stats_key, "failed", 1i64).await?;
@@ -364,17 +354,16 @@ impl JobQueue for RedisJobQueue {
 
         let job_json = updated_data.to_json()?;
 
-        // Update job data
-        let job_key = self.keys.job(job_data.id.as_str());
-        let _: () = conn.set(&job_key, &job_json).await?;
-
-        // Add to delayed queue
-        #[allow(
-            clippy::cast_precision_loss,
-            reason = "Redis sorted-set scores are f64; millisecond timestamps stay exact up to 2^53 ms"
-        )]
-        let score = scheduled_at.timestamp_millis() as f64;
-        let _: () = conn.zadd(self.keys.delayed(), &job_json, score).await?;
+        // One transaction: once the job is back in the delayed set another
+        // worker may take it, and that worker's active entry must not be the
+        // one removed here.
+        let _: () = redis::pipe()
+            .atomic()
+            .set(self.keys.job(job_data.id.as_str()), &job_json)
+            .hdel(self.keys.active(), job_data.id.as_str())
+            .zadd(self.keys.delayed(), &job_json, Self::time_score(scheduled_at.timestamp_millis()))
+            .query_async(&mut *conn)
+            .await?;
 
         debug!(
             job_id = %job_data.id,
@@ -390,9 +379,13 @@ impl JobQueue for RedisJobQueue {
         if !self.config.queue.dlq.enabled {
             // Just delete the job
             let mut conn = self.conn().await?;
-            let job_key = self.keys.job(job_data.id.as_str());
-            let _: () = conn.del(&job_key).await?;
-            return Ok(());
+            let _: () = redis::pipe()
+                .atomic()
+                .del(self.keys.job(job_data.id.as_str()))
+                .hdel(self.keys.active(), job_data.id.as_str())
+                .query_async(&mut *conn)
+                .await?;
+            return self.release_unique(&mut conn, job_data).await;
         }
 
         let mut conn = self.conn().await?;
@@ -401,22 +394,16 @@ impl JobQueue for RedisJobQueue {
         dlq_data.set_error(error);
 
         let job_json = dlq_data.to_json()?;
-        #[allow(
-            clippy::cast_precision_loss,
-            reason = "Redis sorted-set scores are f64; millisecond timestamps stay exact up to 2^53 ms"
-        )]
-        let now = Utc::now().timestamp_millis() as f64;
+        let now = Self::time_score(Utc::now().timestamp_millis());
 
-        // Add to DLQ
-        let _: () = conn.zadd(self.keys.dlq(), &job_json, now).await?;
-
-        // Update job data
-        let job_key = self.keys.job(job_data.id.as_str());
-        let _: () = conn.set(&job_key, &job_json).await?;
-
-        // Update stats
-        let stats_key = self.keys.stats(&job_data.queue);
-        let _: () = conn.hincr(&stats_key, "dead_letter", 1i64).await?;
+        let _: () = redis::pipe()
+            .atomic()
+            .zadd(self.keys.dlq(), &job_json, now)
+            .set(self.keys.job(job_data.id.as_str()), &job_json)
+            .hdel(self.keys.active(), job_data.id.as_str())
+            .hincr(self.keys.stats(&job_data.queue), "dead_letter", 1i64)
+            .query_async(&mut *conn)
+            .await?;
 
         warn!(
             job_id = %job_data.id,
@@ -521,16 +508,19 @@ impl JobQueue for RedisJobQueue {
 
             let updated_json = job_data.to_json()?;
 
-            // Remove from DLQ
-            let _: () = conn.zrem(self.keys.dlq(), &json).await?;
-
-            // Add to queue
             let queue_key = self.keys.priority_queue(&job_data.queue);
             let score = Self::priority_score(job_data.priority, job_data.scheduled_at.timestamp_millis());
-            let _: () = conn.zadd(&queue_key, &updated_json, score).await?;
-
-            // Update job data
-            let _: () = conn.set(&job_key, &updated_json).await?;
+            let revived = scripts::revive(
+                &mut conn,
+                (&self.keys.dlq(), &queue_key, &job_key),
+                &json,
+                &updated_json,
+                score,
+            )
+            .await?;
+            if !revived {
+                return Err(JobError::NotFound(format!("{job_id} (not in the dead letter queue)")));
+            }
 
             info!(job_id = %job_id, "Retried job from DLQ");
         } else {
@@ -562,10 +552,7 @@ impl JobQueue for RedisJobQueue {
                     .query_async(&mut *conn)
                     .await?;
 
-                // Clear unique key if set
-                if let Some(unique_key) = &job_data.unique_key {
-                    let _: () = conn.del(self.keys.unique(unique_key)).await?;
-                }
+                self.release_unique(&mut conn, &job_data).await?;
             }
         }
 
@@ -605,32 +592,19 @@ impl JobQueue for RedisJobQueue {
         if let Some(json) = job_json {
             let job_data = JobData::from_json(&json)?;
 
-            // Check if active - can't cancel active jobs
-            let is_active: bool = conn
-                .hexists(self.keys.active(), job_id.as_str())
-                .await?;
-
-            if is_active {
+            // Only a waiting job can be cancelled. Checking first and removing
+            // afterwards would let a worker take the job in between and still
+            // report it as cancelled.
+            let queue_key = self.keys.priority_queue(&job_data.queue);
+            if !scripts::withdraw(&mut conn, (&job_key, &queue_key, &self.keys.delayed()), &json).await? {
+                let is_active: bool = conn.hexists(self.keys.active(), job_id.as_str()).await?;
                 return Err(JobError::InvalidState {
                     expected: "pending".to_string(),
-                    actual: "active".to_string(),
+                    actual: if is_active { "active" } else { "not queued" }.to_string(),
                 });
             }
 
-            // Remove from queues
-            let queue_key = self.keys.priority_queue(&job_data.queue);
-
-            let _: () = redis::pipe()
-                .del(&job_key)
-                .zrem(&queue_key, &json)
-                .zrem(self.keys.delayed(), &json)
-                .query_async(&mut *conn)
-                .await?;
-
-            // Clear unique key if set
-            if let Some(unique_key) = &job_data.unique_key {
-                let _: () = conn.del(self.keys.unique(unique_key)).await?;
-            }
+            self.release_unique(&mut conn, &job_data).await?;
 
             info!(job_id = %job_id, "Cancelled job");
         } else {

@@ -6,11 +6,12 @@ services:
       target: builder
     working_dir: /app
     # Blocking gate: no trailing `|| true`, so a non-zero cargo exit propagates out of
-    # `docker compose run`. Scope to --lib --bins: the only `tests/` integration target,
-    # arcana-repository/tests/user_repository_test.rs, spins up a MySQL testcontainer and
-    # needs /var/run/docker.sock, which this lane has no access to (SocketNotFoundError).
-    # That matches the coverage lane's existing `--lib` choice ("skip database integration
-    # tests that require a live DB"); those DB tests belong in a DB-provisioned lane.
+    # `docker compose run`. Scope: --lib --bins, plus the integration targets that need no
+    # Docker socket. Those are the plugin tests and the Redis tests, which use the `redis`
+    # service below. The MySQL ones (arcana-repository/tests/user_repository_test.rs,
+    # arcana-server/tests/plugin_server_monolithic.rs) start a testcontainer and need
+    # /var/run/docker.sock, which this lane has no access to (SocketNotFoundError); they
+    # belong in a DB-provisioned lane.
     # --no-fail-fast still runs every unit test before returning non-zero.
     # After the tests, run clippy over the same scope (--lib --bins) and write the JSON
     # report SonarQube imports. Same container, so the debug artifacts cargo test just
@@ -20,12 +21,21 @@ services:
     # enforced, pedantic not yet), and a second, cached pass with -D warnings fails the
     # build on any warning. The report is still written first so SonarQube gets it even
     # when the gate fails. Test failures take precedence in the exit code.
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      ARCANA_TEST_REDIS_URL: redis://redis:6379
     command:
       - sh
       - -c
       - |
         cargo test --workspace --lib --bins --no-fail-fast 2>&1
         RC=$$?
+        cargo test --no-fail-fast \
+          -p arcana-jobs -p arcana-plugin-runtime -p arcana-server \
+          --test redis_backend --test wasm_execution --test redis_jobs --test plugin_server 2>&1 \
+          || RC=1
         cargo clippy --workspace --lib --bins --message-format=json \
           > /app/clippy-report.json 2> /app/clippy-stderr.txt || true
         echo "clippy report: $$(wc -l < /app/clippy-report.json) json lines"
@@ -35,6 +45,16 @@ services:
         if [ "$$CLIPPY_RC" -ne 0 ]; then echo "CLIPPY GATE FAILED: fix the warnings above (lint levels in Cargo.toml [workspace.lints])"; fi
         [ "$$RC" -ne 0 ] && exit $$RC
         exit $$CLIPPY_RC
+
+  # Real Redis for the job queue and scheduler tests. No published port, nothing persisted.
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
 
   coverage:
     # ARM64-native: cargo-llvm-cov (tarpaulin is x86_64 only)

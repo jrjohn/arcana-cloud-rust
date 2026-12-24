@@ -168,7 +168,8 @@ impl ConfigLoader {
                 .separator("__")
                 .try_parsing(true)
                 .list_separator(",")
-                .with_list_parse_key("jobs.worker.queues"),
+                .with_list_parse_key("jobs.worker.queues")
+                .with_list_parse_key("plugins.trusted_keys"),
         );
 
         let config = builder
@@ -237,7 +238,7 @@ mod tests {
         let config = AppConfig::default();
         assert_eq!(config.server.rest_port, 8080);
         assert_eq!(config.server.grpc_port, 9090);
-        assert!(config.plugins.enabled);
+        assert!(!config.plugins.enabled);
     }
 
     #[tokio::test]
@@ -289,7 +290,7 @@ mod tests {
     #[test]
     fn test_plugin_config_default() {
         let config = PluginConfig::default();
-        assert!(config.enabled);
+        assert!(!config.enabled);
     }
 
     #[test]

@@ -72,11 +72,15 @@ dotenvy = "0.15"
 # Security
 jsonwebtoken = { version = "12.0", features = ["rust_crypto"] }
 argon2 = "0.6"
+ed25519-dalek = "3.0"
+hex = "0.4"
 uuid = { version = "1.11", features = ["v4", "v7", "serde"] }
 
-# WASM Plugin Runtime
-wasmtime = { version = "52", features = ["component-model"] }
-wasmtime-wasi = "52"
+# WASM Plugin Runtime. Only what running core modules needs: the default features
+# add the text parser, threads, GC, component model, on-disk cache and profilers,
+# none of which a sandbox for third-party modules should carry.
+wasmtime = { version = "52", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation"] }
+wat = "1"
 
 # Resilience
 governor = "0.10"

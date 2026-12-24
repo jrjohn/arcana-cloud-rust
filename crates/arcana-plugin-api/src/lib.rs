@@ -7,6 +7,30 @@
 
 pub mod extensions;
 
+/// Names of the WebAssembly exports the host looks for.
+///
+/// Plugins are core modules without imports. Pointers and lengths are `i32`
+/// offsets into the exported `memory`.
+pub mod abi {
+    /// Linear memory. Required.
+    pub const MEMORY: &str = "memory";
+    /// `() -> i32`: address of the UTF-8 JSON `PluginDescriptor`. Required.
+    pub const DESCRIPTOR_PTR: &str = "arcana_descriptor_ptr";
+    /// `() -> i32`: length of the descriptor in bytes. Required.
+    pub const DESCRIPTOR_LEN: &str = "arcana_descriptor_len";
+    /// `() -> i32`: optional start hook; non-zero refuses to start.
+    pub const ON_ENABLE: &str = "arcana_on_enable";
+    /// `() -> i32`: optional stop hook; non-zero is logged.
+    pub const ON_DISABLE: &str = "arcana_on_disable";
+    /// `(len: i32) -> i32`: address of `len` writable bytes for the request.
+    /// Required together with [`SERVICE_INVOKE`].
+    pub const ALLOC: &str = "arcana_alloc";
+    /// `(ptr: i32, len: i32) -> i64`: service extension. Takes a JSON
+    /// `ServiceRequest`, returns `ptr << 32 | len` of a JSON `ServiceReply`.
+    /// Optional.
+    pub const SERVICE_INVOKE: &str = "arcana_service_invoke";
+}
+
 use serde::{Deserialize, Serialize};
 
 /// Plugin descriptor containing metadata.

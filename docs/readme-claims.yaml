@@ -64,13 +64,33 @@ claims:
       - disabled_config_builds_no_limiter
       - grpc_is_not_limited_when_rate_limiting_is_disabled
   - id: wasm-runtime
-    readme: "Wasmtime runtime (server integration Experimental)"
-    status: experimental
-    tests: []
+    readme: "WebAssembly modules loaded at startup, called through the REST API"
+    wired:
+      - symbol: PluginHost
+        from: crates/arcana-server/src/main.rs
+      - symbol: PluginManager
+        from: crates/arcana-server/src/di.rs
+      - load_directory
+    tests:
+      - crates/arcana-server/tests/plugin_server.rs
+      - controller_layer_serves_plugins_end_to_end
+      - monolithic_server_serves_plugins_end_to_end
+      - directory_is_loaded_and_started_and_bad_files_are_reported
   - id: wasm-sandbox
-    readme: "WASM Plugin Sandboxing**: no imports"
-    status: experimental
-    tests: []
+    readme: "WASM Plugin Sandboxing**: no imports, per-call CPU, time and memory cap, signed modules"
+    wired:
+      - symbol: Sandbox
+        from: crates/arcana-plugin-runtime/src/manager.rs
+      - symbol: SignatureVerifier
+        from: crates/arcana-plugin-runtime/src/manager.rs
+    tests:
+      - crates/arcana-plugin-runtime/tests/wasm_execution.rs
+      - runaway_plugin_is_stopped_by_its_fuel_budget
+      - runaway_plugin_is_stopped_by_the_time_limit_when_fuel_is_plentiful
+      - memory_growth_beyond_the_cap_fails_inside_the_plugin
+      - modules_that_ask_for_files_network_or_environment_are_refused
+      - a_trapping_plugin_leaves_the_others_working
+      - only_modules_signed_by_a_trusted_key_are_loaded
   - id: job-priority
     readme: "4 levels: Critical > High > Normal > Low"
     wired:
@@ -153,8 +173,22 @@ claims:
       - dedicated_roles_refuse_the_process_local_backend
   - id: job-redis-delay-dedup-leader
     readme: "Redis-backed delay / dedup / leader lock"
-    status: experimental
-    tests: []
+    wired:
+      - symbol: RedisJobQueue
+        from: crates/arcana-server/src/jobs_runtime.rs
+      - symbol: RedisSchedulerStore
+        from: crates/arcana-jobs/src/scheduler.rs
+      - acquire_or_extend
+    tests:
+      - crates/arcana-jobs/tests/redis_backend.rs
+      - delayed_job_is_held_in_redis_until_due
+      - due_jobs_reach_exactly_one_of_many_competing_workers
+      - of_many_concurrent_duplicates_exactly_one_is_accepted
+      - an_expired_unique_key_is_not_released_by_its_old_owner
+      - of_many_competing_schedulers_exactly_one_leads_until_its_lock_expires
+      - standby_scheduler_takes_over_when_the_leader_dies
+      - crates/arcana-server/tests/redis_jobs.rs
+      - scheduler_and_worker_roles_share_a_real_redis
   - id: job-metrics
     readme: "Worker pool records dequeued / completed / failed / timed-out counters"
     wired:
@@ -166,9 +200,15 @@ claims:
       - crates/arcana-server/src/job_metrics_tests.rs
       - processed_jobs_are_counted_on_the_metrics_endpoint
   - id: job-metrics-redis
-    readme: "recorded by the Redis queue, but no Redis-backed test"
-    status: experimental
-    tests: []
+    readme: "With the Redis backend, the queue also records these"
+    wired:
+      - symbol: JobMetrics
+        from: crates/arcana-jobs/src/redis/queue.rs
+      - symbol: RedisJobQueue
+        from: crates/arcana-server/src/jobs_runtime.rs
+    tests:
+      - crates/arcana-server/tests/redis_jobs.rs
+      - scheduler_and_worker_roles_share_a_real_redis
   - id: rest
     readme: "REST for browsers, gRPC for services"
     wired:
@@ -202,7 +242,25 @@ claims:
     tests:
       - test_disabled_cache
   - id: plugin-server
-    readme: "the plugin manager is not started by `arcana-server` yet"
+    readme: "loads every `*.wasm` file in `plugins.directory` at startup"
+    wired:
+      - symbol: PluginHost
+        from: crates/arcana-server/src/main.rs
+      - symbol: plugin_controller
+        from: crates/arcana-rest/src/router.rs
+      - symbol: PluginServiceImpl
+        from: crates/arcana-server/src/di.rs
+    tests:
+      - crates/arcana-server/tests/plugin_server.rs
+      - controller_layer_serves_plugins_end_to_end
+      - plugins_are_off_by_default
+      - enabling_plugins_without_deciding_whom_to_trust_does_not_start
+  - id: plugin-hot-reload
+    readme: "hot reload (`plugins.hot_reload`) is not implemented"
+    status: experimental
+    tests: []
+  - id: plugin-other-extension-points
+    readme: "are design only: nothing calls them"
     status: experimental
     tests: []
 non_features:
@@ -214,7 +272,9 @@ non_features:
     reason: test-count table ("Test Coverage by Feature"); the features themselves are claims above
   - readme: "Circuit Breaker / Retry / Timeout (fault injection over real gRPC) | 6"
     reason: test-count table ("Test Coverage by Feature"); the features themselves are claims above
-  - readme: "WASM plugin execution | 4"
+  - readme: "WASM plugin sandbox (hostile modules) and plugins in the running server | 25"
+    reason: test-count table ("Test Coverage by Feature"); the features themselves are claims above
+  - readme: "Job queue and scheduler on a real Redis | 14"
     reason: test-count table ("Test Coverage by Feature"); the features themselves are claims above
   - readme: "Rate Limiting (REST 429 / gRPC RESOURCE_EXHAUSTED, library) | 13"
     reason: test-count table ("Test Coverage by Feature"); the features themselves are claims above

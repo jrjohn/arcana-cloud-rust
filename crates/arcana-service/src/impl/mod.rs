@@ -5,6 +5,8 @@
 
 pub mod user_service_impl;
 pub mod auth_service_impl;
+pub mod plugin_service_impl;
 
 pub use user_service_impl::UserServiceComponent;
 pub use auth_service_impl::{AuthServiceComponent, AuthServiceImpl};
+pub use plugin_service_impl::PluginServiceImpl;

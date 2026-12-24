@@ -241,12 +241,16 @@ impl<Q: JobQueue + 'static> Scheduler<Q> {
     /// Try to acquire (or keep) leadership.
     async fn refresh_leadership(&self) -> JobResult<bool> {
         let ttl = Duration::from_secs(self.config.leader_ttl_secs);
-        let leader = self.store.try_acquire_leadership(&self.id, ttl).await?;
+        let outcome = self.store.try_acquire_leadership(&self.id, ttl).await;
+        // An unreachable store means the lock may already be someone else's.
+        let leader = matches!(outcome, Ok(true));
         let was = self.is_leader.swap(leader, Ordering::SeqCst);
         if leader && !was {
             info!(scheduler_id = %self.id, "Acquired scheduler leadership");
+        } else if was && !leader {
+            warn!(scheduler_id = %self.id, "Lost scheduler leadership");
         }
-        Ok(leader)
+        outcome
     }
 
     /// Release leadership.
@@ -309,7 +313,6 @@ impl<Q: JobQueue + 'static> Scheduler<Q> {
 
                 _ = leader_check_interval.tick() => {
                     if let Err(e) = self.refresh_leadership().await {
-                        self.is_leader.store(false, Ordering::SeqCst);
                         error!(error = %e, "Failed to check leadership");
                     }
                 }
@@ -352,7 +355,8 @@ impl<Q: JobQueue + 'static> Scheduler<Q> {
         let mut enqueued = 0;
         for scheduled_job in &enabled_jobs {
             let name = &scheduled_job.name;
-            let due = match self.store.last_run(name).await? {
+            let last_run = self.store.last_run(name).await?;
+            let due = match last_run {
                 Some(last) => scheduled_job.next_run_from(last).is_some_and(|next| next <= now),
                 None => true,
             };
@@ -368,8 +372,12 @@ impl<Q: JobQueue + 'static> Scheduler<Q> {
                 }
             };
 
-            // Record the slot first so a slow enqueue cannot fire it twice.
-            self.store.set_last_run(name, now).await?;
+            // Claim the slot first: a slow enqueue, or a stalled ex-leader that
+            // read the same last run, cannot fire it twice.
+            if !self.store.claim_run(name, last_run, now).await? {
+                debug!(job_name = %name, "Slot already claimed by another scheduler");
+                continue;
+            }
             match self.queue.enqueue_data(job_data).await {
                 Ok(job_id) => {
                     debug!(job_name = %name, job_id = %job_id, "Enqueued scheduled job");
@@ -582,8 +590,13 @@ mod tests {
             async fn last_run(&self, name: &str) -> JobResult<Option<DateTime<Utc>>> {
                 self.inner.last_run(name).await
             }
-            async fn set_last_run(&self, name: &str, at: DateTime<Utc>) -> JobResult<()> {
-                self.inner.set_last_run(name, at).await
+            async fn claim_run(
+                &self,
+                name: &str,
+                previous: Option<DateTime<Utc>>,
+                at: DateTime<Utc>,
+            ) -> JobResult<bool> {
+                self.inner.claim_run(name, previous, at).await
             }
             async fn clear_last_run(&self, name: &str) -> JobResult<()> {
                 self.inner.clear_last_run(name).await
