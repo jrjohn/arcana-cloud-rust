@@ -45,6 +45,7 @@ impl Job for Orphan {
 }
 
 const ENQUEUED: &str = "arcana_jobs_enqueued_total";
+const ELECTED: &str = "Acquired scheduler leadership";
 const PURGE: &str = "arcana.purge_completed_jobs";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -70,8 +71,12 @@ async fn scheduler_and_worker_roles_share_a_real_redis() {
     let mut standby = Server::start(&settings("scheduler")).await;
     let mut worker = Server::start(&settings("worker")).await;
     eventually("worker runs cron jobs", &worker, "arcana_jobs_completed_total", PURGE, 2.0).await;
-    eventually("leader keeps enqueueing", &leader, ENQUEUED, PURGE, 3.0).await;
+    // Several slots with both schedulers up: every one goes to the leader.
+    let before = metric(&leader, ENQUEUED, PURGE).await;
+    eventually("leader keeps enqueueing", &leader, ENQUEUED, PURGE, before + 5.0).await;
     assert_eq!(metric(&standby, ENQUEUED, PURGE).await, 0.0, "only the leader enqueues");
+    assert!(leader.log().contains(ELECTED));
+    assert!(!standby.log().contains(ELECTED), "{}", standby.log());
 
     // Killed, not stopped: the lock is not released, it has to expire.
     leader.kill();

@@ -122,10 +122,15 @@ async fn delayed_job_is_held_in_redis_until_due() {
 async fn due_jobs_reach_exactly_one_of_many_competing_workers() {
     const JOBS: u32 = 100;
     let b = Backend::start().await;
+    let due = Utc::now() + chrono::Duration::seconds(1);
     for n in 0..JOBS {
-        b.queue.enqueue_delayed(Plain(n), Duration::from_millis(500)).await.unwrap();
+        // The last ones promoted are taken first, while slower workers are
+        // still promoting them from the list they read earlier.
+        let priority = if n + 3 < JOBS { Priority::Low } else { Priority::Critical };
+        let at = due + chrono::Duration::milliseconds(n.into());
+        b.queue.enqueue_with(QueuedJob::new(Plain(n)).priority(priority).at(at)).await.unwrap();
     }
-    sleep(Duration::from_millis(700)).await;
+    sleep(Duration::from_millis(1_500)).await;
 
     let workers = (0..16).map(|w| {
         let queue = Arc::clone(&b.queue);
