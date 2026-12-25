@@ -13,6 +13,8 @@ use url::Url;
 pub enum ConfigValidationError {
     /// JWT secret is too short (minimum 32 characters for security).
     JwtSecretTooShort { actual: usize, minimum: usize },
+    /// JWT secret is an example value from this repository or an unexpanded variable.
+    JwtSecretIsExample,
     /// Port number is invalid (must be 1-65535).
     InvalidPort { name: String, value: u16 },
     /// REST and gRPC ports conflict.
@@ -48,10 +50,22 @@ pub enum ConfigValidationError {
 impl fmt::Display for ConfigValidationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::JwtSecretTooShort { actual: 0, minimum } => {
+                write!(
+                    f,
+                    "JWT secret is required: set ARCANA_SECURITY__JWT_SECRET (minimum {minimum} characters, e.g. openssl rand -hex 32)"
+                )
+            }
             Self::JwtSecretTooShort { actual, minimum } => {
                 write!(
                     f,
                     "JWT secret too short: {actual} characters (minimum {minimum})"
+                )
+            }
+            Self::JwtSecretIsExample => {
+                write!(
+                    f,
+                    "JWT secret is an example value: set ARCANA_SECURITY__JWT_SECRET to a random one (openssl rand -hex 32)"
                 )
             }
             Self::InvalidPort { name, value } => {
@@ -176,6 +190,16 @@ pub struct ConfigValidator;
 impl ConfigValidator {
     /// Minimum JWT secret length for security.
     const MIN_JWT_SECRET_LENGTH: usize = 32;
+    /// Parts of the example values this repository has published.
+    const EXAMPLE_SECRET_MARKERS: &'static [&'static str] = &[
+        "${",
+        "change-me",
+        "changeme",
+        "change-this",
+        "change-in-production",
+        "secret-key",
+        "your-256-bit",
+    ];
     /// Maximum connection pool size.
     const MAX_POOL_SIZE: u32 = 1000;
     /// Minimum Argon2 hash cost.
@@ -224,6 +248,12 @@ impl ConfigValidator {
                 actual: config.jwt_secret.len(),
                 minimum: Self::MIN_JWT_SECRET_LENGTH,
             });
+        }
+
+        // Example values are public, so they never sign tokens in any environment
+        let lowered = config.jwt_secret.to_lowercase();
+        if Self::EXAMPLE_SECRET_MARKERS.iter().any(|marker| lowered.contains(marker)) {
+            result.add_error(ConfigValidationError::JwtSecretIsExample);
         }
 
         // TLS configuration consistency
@@ -545,6 +575,44 @@ mod tests {
             e,
             ConfigValidationError::JwtSecretTooShort { .. }
         )));
+    }
+
+    #[test]
+    fn test_published_jwt_secrets_are_refused_without_printing_them() {
+        // Every example value this repository has ever shipped.
+        for value in [
+            "change-me-in-production-use-strong-random-key",
+            "CHANGE-ME-in-production-use-strong-random-key",
+            "your-super-secret-jwt-key-change-in-production",
+            "ci-secret-key-minimum-32-characters-for-testing",
+            "your-256-bit-secret",
+            "${JWT_SECRET}",
+        ] {
+            for environment in ["development", "production", "staging"] {
+                let mut config = valid_config();
+                config.app.environment = environment.to_string();
+                config.security.jwt_secret = value.to_string();
+
+                let errors = ConfigValidator::validate(&config).unwrap_err();
+                assert!(errors.contains(&ConfigValidationError::JwtSecretIsExample));
+                assert!(!format_validation_errors(&errors).contains(value));
+            }
+        }
+    }
+
+    #[test]
+    fn test_jwt_secret_length_limit() {
+        let mut config = valid_config();
+        config.security.jwt_secret = String::new();
+        let missing = format_validation_errors(&ConfigValidator::validate(&config).unwrap_err());
+        assert!(missing.contains("JWT secret is required: set ARCANA_SECURITY__JWT_SECRET"));
+
+        config.security.jwt_secret = "a".repeat(31);
+        let short = format_validation_errors(&ConfigValidator::validate(&config).unwrap_err());
+        assert!(short.contains("JWT secret too short: 31 characters"));
+
+        config.security.jwt_secret = "a".repeat(32);
+        assert!(ConfigValidator::validate(&config).is_ok());
     }
 
     #[test]

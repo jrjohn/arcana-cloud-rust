@@ -260,8 +260,11 @@ spec:
               value: "mysql://arcana:ci_arcana@mysql:3306/arcana_cloud"
             - name: ARCANA_REDIS__URL
               value: "redis://redis:6379"
-            - name: ARCANA_SECURITY__JWT_SECRET
-              value: "ci-secret-key-minimum-32-characters-for-testing"
+            - name: ARCANA_SECURITY__JWT_SECRET  # generated per run by kind-smoke-test.sh
+              valueFrom:
+                secretKeyRef:
+                  name: arcana-grpc-auth
+                  key: JWT_SECRET
             - name: GRPC_SHARED_SECRET  # inter-layer gRPC auth, generated per run by kind-smoke-test.sh
               valueFrom:
                 secretKeyRef:
@@ -372,8 +375,11 @@ spec:
               value: "mysql://arcana:ci_arcana@mysql:3306/arcana_cloud"
             - name: ARCANA_REDIS__URL
               value: "redis://redis:6379"
-            - name: ARCANA_SECURITY__JWT_SECRET
-              value: "ci-secret-key-minimum-32-characters-for-testing"
+            - name: ARCANA_SECURITY__JWT_SECRET  # generated per run by kind-smoke-test.sh
+              valueFrom:
+                secretKeyRef:
+                  name: arcana-grpc-auth
+                  key: JWT_SECRET
             - name: GRPC_SHARED_SECRET  # inter-layer gRPC auth, generated per run by kind-smoke-test.sh
               valueFrom:
                 secretKeyRef:
@@ -486,8 +492,11 @@ spec:
               value: "mysql://arcana:ci_arcana@mysql:3306/arcana_cloud"
             - name: ARCANA_REDIS__URL
               value: "redis://redis:6379"
-            - name: ARCANA_SECURITY__JWT_SECRET
-              value: "ci-secret-key-minimum-32-characters-for-testing"
+            - name: ARCANA_SECURITY__JWT_SECRET  # generated per run by kind-smoke-test.sh
+              valueFrom:
+                secretKeyRef:
+                  name: arcana-grpc-auth
+                  key: JWT_SECRET
             - name: GRPC_SHARED_SECRET  # inter-layer gRPC auth, generated per run by kind-smoke-test.sh
               valueFrom:
                 secretKeyRef:
