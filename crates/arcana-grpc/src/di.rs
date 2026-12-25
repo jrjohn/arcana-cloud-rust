@@ -24,3 +24,28 @@ pub fn job_queue_server(
 pub fn worker_server() -> jobs::v1::worker_service_server::WorkerServiceServer<WorkerServiceImpl> {
     jobs::v1::worker_service_server::WorkerServiceServer::new(WorkerServiceImpl::new())
 }
+
+/// The job queue service on top of `queue`, for tests.
+#[cfg(test)]
+pub(crate) fn job_queue_service_on(
+    queue: std::sync::Arc<dyn arcana_jobs::JobQueueInterface>,
+) -> impl jobs::v1::job_queue_service_server::JobQueueService {
+    JobQueueServiceImpl::with_queue(queue)
+}
+
+/// The worker service on top of `queue`, for tests.
+#[cfg(test)]
+pub(crate) fn worker_service_on(
+    queue: std::sync::Arc<dyn arcana_jobs::JobQueueInterface>,
+) -> impl jobs::v1::worker_service_server::WorkerService {
+    WorkerServiceImpl::with_queue(queue)
+}
+
+/// Both job services without a queue, as [`job_queue_server`] and [`worker_server`] mount them, for tests.
+#[cfg(test)]
+pub(crate) fn unconnected_job_services() -> (
+    impl jobs::v1::job_queue_service_server::JobQueueService,
+    impl jobs::v1::worker_service_server::WorkerService,
+) {
+    (JobQueueServiceImpl::new(), WorkerServiceImpl::new())
+}

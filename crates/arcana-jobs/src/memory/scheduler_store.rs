@@ -47,9 +47,18 @@ impl SchedulerStore for InMemorySchedulerStore {
         Ok(self.last_runs.lock().get(name).copied())
     }
 
-    async fn set_last_run(&self, name: &str, at: DateTime<Utc>) -> JobResult<()> {
-        self.last_runs.lock().insert(name.to_string(), at);
-        Ok(())
+    async fn claim_run(
+        &self,
+        name: &str,
+        previous: Option<DateTime<Utc>>,
+        at: DateTime<Utc>,
+    ) -> JobResult<bool> {
+        let mut last_runs = self.last_runs.lock();
+        if last_runs.get(name).copied() != previous {
+            return Ok(false);
+        }
+        last_runs.insert(name.to_string(), at);
+        Ok(true)
     }
 
     async fn clear_last_run(&self, name: &str) -> JobResult<()> {

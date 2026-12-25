@@ -158,14 +158,14 @@ fail independently, threads inside one pod do not.
 
 ### Roles not yet split out
 
-`arcana-plugin-runtime` (Wasmtime) and `arcana-ssr-engine` are built but have
-no callers in the workspace today. When they gain one, give each its own
-deployment rather than folding it into `service`:
-
-- a WASM sandbox reserves `plugins.max_memory_bytes` (64Mi) per instance and
-  `plugins.runtime_pool_size` is 8 in production -- roughly 512Mi of floor,
-  which would be multiplied by every `service` replica.
-- SSR is bursty CPU, so it would distort the request-rate signal the `service`
+- WebAssembly plugins (`plugins.enabled`, off by default) run inside whichever
+  process serves the REST API: the `controller` deployment here. Each running
+  call can hold `plugins.max_memory_bytes` (64Mi), and up to
+  `plugins.max_concurrent_calls` (8) run at once, so add up to 512Mi to the
+  memory limit of every replica that enables them.
+- `arcana-ssr-engine` is built but has no callers in the workspace today. When
+  it gains one, give it its own deployment rather than folding it into
+  `service`: SSR is bursty CPU, so it would distort the request-rate signal the `service`
   HPA scales on.
 
 ## Configuration

@@ -1,7 +1,10 @@
 //! Remote user service client via gRPC.
 
-use arcana_proto::{common, user};
-use arcana_proto::convert::{role_to_proto as to_proto_role, role_from_proto as from_proto_role, status_to_proto as to_proto_status, status_from_proto as from_proto_status};
+use crate::mappers::{
+    create_user_to_proto, from_status, list_users_to_proto, update_role_to_proto, update_status_to_proto,
+    update_user_to_proto, user_from_proto, user_from_reply, user_list_from_proto,
+};
+use arcana_proto::user;
 use arcana_core::{ArcanaError, ArcanaResult, PageRequest, UserId};
 use arcana_service::dto::{
     ChangePasswordRequest, CreateUserRequest, UpdateUserRequest, UpdateUserRoleRequest,
@@ -50,18 +53,10 @@ impl UserService for RemoteUserServiceClient {
     async fn create_user(&self, request: CreateUserRequest) -> ArcanaResult<UserResponse> {
         debug!("Remote CreateUser: {}", request.username);
 
-        let proto_request = user::CreateUserRequest {
-            username: request.username,
-            email: request.email,
-            password: request.password,
-            first_name: request.first_name,
-            last_name: request.last_name,
-        };
-
         let response = self
             .client
             .clone()
-            .create_user(proto_request)
+            .create_user(create_user_to_proto(request))
             .await
             .map_err(|e| ArcanaError::Internal(format!("gRPC error: {e}")))?;
 
@@ -70,7 +65,7 @@ impl UserService for RemoteUserServiceClient {
             .user
             .ok_or_else(|| ArcanaError::Internal("No user in response".to_string()))?;
 
-        Ok(from_proto_user(&user))
+        Ok(user_from_proto(&user))
     }
 
     async fn get_user(&self, id: UserId) -> ArcanaResult<UserResponse> {
@@ -83,14 +78,9 @@ impl UserService for RemoteUserServiceClient {
                 user_id: id.to_string(),
             })
             .await
-            .map_err(|e| map_grpc_error(&e))?;
+            .map_err(|e| from_status(&e))?;
 
-        let user = response
-            .into_inner()
-            .user
-            .ok_or_else(|| ArcanaError::not_found("User", id))?;
-
-        Ok(from_proto_user(&user))
+        user_from_reply(&response.into_inner(), id)
     }
 
     async fn get_user_by_username(&self, username: &str) -> ArcanaResult<UserResponse> {
@@ -103,14 +93,9 @@ impl UserService for RemoteUserServiceClient {
                 username: username.to_string(),
             })
             .await
-            .map_err(|e| map_grpc_error(&e))?;
+            .map_err(|e| from_status(&e))?;
 
-        let user = response
-            .into_inner()
-            .user
-            .ok_or_else(|| ArcanaError::not_found("User", username))?;
-
-        Ok(from_proto_user(&user))
+        user_from_reply(&response.into_inner(), username)
     }
 
     async fn list_users(&self, page: PageRequest) -> ArcanaResult<UserListResponse> {
@@ -119,26 +104,11 @@ impl UserService for RemoteUserServiceClient {
         let response = self
             .client
             .clone()
-            .list_users(user::ListUsersRequest {
-                page: Some(common::PageRequest {
-                    page: i32::try_from(page.page).unwrap_or(i32::MAX),
-                    size: i32::try_from(page.size).unwrap_or(i32::MAX),
-                }),
-                role_filter: None,
-            })
+            .list_users(list_users_to_proto(&page))
             .await
-            .map_err(|e| map_grpc_error(&e))?;
+            .map_err(|e| from_status(&e))?;
 
-        let inner = response.into_inner();
-        let page_info = inner.page_info.unwrap_or_default();
-
-        Ok(UserListResponse {
-            users: inner.users.iter().map(from_proto_user).collect(),
-            page: usize::try_from(page_info.page).unwrap_or(0),
-            size: usize::try_from(page_info.size).unwrap_or(0),
-            total_elements: u64::try_from(page_info.total_elements).unwrap_or(0),
-            total_pages: u64::try_from(page_info.total_pages).unwrap_or(0),
-        })
+        Ok(user_list_from_proto(&response.into_inner()))
     }
 
     async fn update_user(&self, id: UserId, request: UpdateUserRequest) -> ArcanaResult<UserResponse> {
@@ -147,21 +117,11 @@ impl UserService for RemoteUserServiceClient {
         let response = self
             .client
             .clone()
-            .update_user(user::UpdateUserRequest {
-                user_id: id.to_string(),
-                first_name: request.first_name,
-                last_name: request.last_name,
-                avatar_url: request.avatar_url,
-            })
+            .update_user(update_user_to_proto(id, request))
             .await
-            .map_err(|e| map_grpc_error(&e))?;
+            .map_err(|e| from_status(&e))?;
 
-        let user = response
-            .into_inner()
-            .user
-            .ok_or_else(|| ArcanaError::not_found("User", id))?;
-
-        Ok(from_proto_user(&user))
+        user_from_reply(&response.into_inner(), id)
     }
 
     async fn update_user_role(&self, id: UserId, request: UpdateUserRoleRequest) -> ArcanaResult<UserResponse> {
@@ -170,19 +130,11 @@ impl UserService for RemoteUserServiceClient {
         let response = self
             .client
             .clone()
-            .update_user_role(user::UpdateUserRoleRequest {
-                user_id: id.to_string(),
-                role: to_proto_role(request.role) as i32,
-            })
+            .update_user_role(update_role_to_proto(id, &request))
             .await
-            .map_err(|e| map_grpc_error(&e))?;
+            .map_err(|e| from_status(&e))?;
 
-        let user = response
-            .into_inner()
-            .user
-            .ok_or_else(|| ArcanaError::not_found("User", id))?;
-
-        Ok(from_proto_user(&user))
+        user_from_reply(&response.into_inner(), id)
     }
 
     async fn update_user_status(&self, id: UserId, request: UpdateUserStatusRequest) -> ArcanaResult<UserResponse> {
@@ -191,20 +143,11 @@ impl UserService for RemoteUserServiceClient {
         let response = self
             .client
             .clone()
-            .update_user_status(user::UpdateUserStatusRequest {
-                user_id: id.to_string(),
-                status: to_proto_status(request.status) as i32,
-                reason: request.reason,
-            })
+            .update_user_status(update_status_to_proto(id, request))
             .await
-            .map_err(|e| map_grpc_error(&e))?;
+            .map_err(|e| from_status(&e))?;
 
-        let user = response
-            .into_inner()
-            .user
-            .ok_or_else(|| ArcanaError::not_found("User", id))?;
-
-        Ok(from_proto_user(&user))
+        user_from_reply(&response.into_inner(), id)
     }
 
     async fn change_password(&self, _id: UserId, _request: ChangePasswordRequest) -> ArcanaResult<()> {
@@ -221,7 +164,7 @@ impl UserService for RemoteUserServiceClient {
                 user_id: id.to_string(),
             })
             .await
-            .map_err(|e| map_grpc_error(&e))?;
+            .map_err(|e| from_status(&e))?;
 
         Ok(())
     }
@@ -234,7 +177,7 @@ impl UserService for RemoteUserServiceClient {
                 username: username.to_string(),
             })
             .await
-            .map_err(|e| map_grpc_error(&e))?;
+            .map_err(|e| from_status(&e))?;
 
         Ok(response.into_inner().exists)
     }
@@ -247,7 +190,7 @@ impl UserService for RemoteUserServiceClient {
                 email: email.to_string(),
             })
             .await
-            .map_err(|e| map_grpc_error(&e))?;
+            .map_err(|e| from_status(&e))?;
 
         Ok(response.into_inner().exists)
     }
@@ -265,51 +208,3 @@ pub async fn create_remote_user_service(
     let client = RemoteUserServiceClient::connect(addr, auth).await?;
     Ok(Arc::new(client))
 }
-
-// Helper functions
-
-fn map_grpc_error(status: &tonic::Status) -> ArcanaError {
-    match status.code() {
-        tonic::Code::NotFound => ArcanaError::NotFound {
-            resource_type: "Resource",
-            id: status.message().to_string(),
-        },
-        tonic::Code::InvalidArgument => ArcanaError::Validation(status.message().to_string()),
-        tonic::Code::AlreadyExists => ArcanaError::Conflict(status.message().to_string()),
-        tonic::Code::Unauthenticated => ArcanaError::InvalidCredentials,
-        tonic::Code::PermissionDenied => ArcanaError::Forbidden(status.message().to_string()),
-        _ => ArcanaError::Internal(format!("gRPC error: {}", status.message())),
-    }
-}
-
-fn from_proto_user(user: &user::User) -> UserResponse {
-    UserResponse {
-        id: UserId::parse(&user.id).unwrap_or_else(|_| UserId::new()),
-        username: user.username.clone(),
-        email: user.email.clone(),
-        first_name: user.first_name.clone(),
-        last_name: user.last_name.clone(),
-        role: from_proto_role(user.role()),
-        status: from_proto_status(user.status()),
-        email_verified: user.email_verified,
-        avatar_url: user.avatar_url.clone(),
-        last_login_at: user.last_login_at.as_ref().map(|t| {
-            u32::try_from(t.nanos)
-                .ok()
-                .and_then(|nanos| chrono::DateTime::from_timestamp(t.seconds, nanos))
-                .unwrap_or_else(chrono::Utc::now)
-        }),
-        created_at: user
-            .created_at
-            .as_ref().map_or_else(chrono::Utc::now, |t| {
-                u32::try_from(t.nanos)
-                .ok()
-                .and_then(|nanos| chrono::DateTime::from_timestamp(t.seconds, nanos))
-                    .unwrap_or_else(chrono::Utc::now)
-            }),
-    }
-}
-
-
-
-

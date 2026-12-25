@@ -1,5 +1,6 @@
 //! Remote auth service client via gRPC.
 
+use crate::mappers::{auth_from_proto, claims_from_proto, from_status, login_to_proto, register_to_proto};
 use arcana_proto::auth;
 use arcana_core::{ArcanaError, ArcanaResult, UserId};
 use arcana_security::Claims;
@@ -8,7 +9,6 @@ use arcana_service::dto::{
 };
 use arcana_service::AuthService;
 use async_trait::async_trait;
-use chrono::{Duration, Utc};
 use std::sync::Arc;
 use arcana_proto::internal_auth::{AuthenticatedChannel, InternalAuth};
 use tonic::transport::{Channel, Endpoint};
@@ -50,41 +50,27 @@ impl AuthService for RemoteAuthServiceClient {
     async fn register(&self, request: RegisterRequest) -> ArcanaResult<AuthResponse> {
         debug!("Remote Register: {}", request.username);
 
-        let proto_request = auth::RegisterRequest {
-            username: request.username,
-            email: request.email,
-            password: request.password,
-            first_name: request.first_name,
-            last_name: request.last_name,
-        };
-
         let response = self
             .client
             .clone()
-            .register(proto_request)
+            .register(register_to_proto(request))
             .await
-            .map_err(|e| map_grpc_error(&e))?;
+            .map_err(|e| from_status(&e))?;
 
-        Ok(from_proto_auth_response(response.into_inner()))
+        Ok(auth_from_proto(response.into_inner()))
     }
 
     async fn login(&self, request: LoginRequest) -> ArcanaResult<AuthResponse> {
         debug!("Remote Login: {}", request.username_or_email);
 
-        let proto_request = auth::LoginRequest {
-            username_or_email: request.username_or_email,
-            password: request.password,
-            device_id: request.device_id,
-        };
-
         let response = self
             .client
             .clone()
-            .login(proto_request)
+            .login(login_to_proto(request))
             .await
-            .map_err(|e| map_grpc_error(&e))?;
+            .map_err(|e| from_status(&e))?;
 
-        Ok(from_proto_auth_response(response.into_inner()))
+        Ok(auth_from_proto(response.into_inner()))
     }
 
     async fn refresh_token(&self, request: RefreshTokenRequest) -> ArcanaResult<AuthResponse> {
@@ -99,9 +85,9 @@ impl AuthService for RemoteAuthServiceClient {
             .clone()
             .refresh_token(proto_request)
             .await
-            .map_err(|e| map_grpc_error(&e))?;
+            .map_err(|e| from_status(&e))?;
 
-        Ok(from_proto_auth_response(response.into_inner()))
+        Ok(auth_from_proto(response.into_inner()))
     }
 
     async fn validate_token(&self, token: &str) -> ArcanaResult<Claims> {
@@ -116,38 +102,9 @@ impl AuthService for RemoteAuthServiceClient {
             .clone()
             .validate_token(proto_request)
             .await
-            .map_err(|e| map_grpc_error(&e))?;
+            .map_err(|e| from_status(&e))?;
 
-        let inner = response.into_inner();
-
-        if !inner.valid {
-            return Err(ArcanaError::InvalidToken("Token is not valid".to_string()));
-        }
-
-        // Reconstruct claims from response
-        let user_id = inner
-            .user_id
-            .as_ref()
-            .and_then(|id| UserId::parse(id).ok())
-            .ok_or_else(|| ArcanaError::InvalidToken("Missing user ID in token".to_string()))?;
-
-        let username = inner.username.unwrap_or_default();
-        // Email is not in ValidateTokenResponse, use empty string (will be filled by caller if needed)
-        let email = String::new();
-        let role = inner
-            .role
-            .map_or(arcana_core::UserRole::User, arcana_proto::convert::role_from_i32);
-        let expires_at = inner.expires_at.unwrap_or(0);
-
-        Ok(Claims::new_access(
-            user_id,
-            username,
-            email,
-            role,
-            "arcana-cloud".to_string(),
-            "arcana-api".to_string(),
-            Utc::now() + Duration::seconds(expires_at),
-        ))
+        claims_from_proto(response.into_inner())
     }
 
     async fn logout(&self, user_id: UserId) -> ArcanaResult<MessageResponse> {
@@ -159,7 +116,7 @@ impl AuthService for RemoteAuthServiceClient {
             .clone()
             .logout(proto_request)
             .await
-            .map_err(|e| map_grpc_error(&e))?;
+            .map_err(|e| from_status(&e))?;
 
         Ok(MessageResponse::new("Successfully logged out"))
     }
@@ -196,46 +153,3 @@ pub async fn create_remote_auth_service(
     let client = RemoteAuthServiceClient::connect(addr, auth).await?;
     Ok(Arc::new(client))
 }
-
-// Helper functions
-
-fn map_grpc_error(status: &tonic::Status) -> ArcanaError {
-    match status.code() {
-        tonic::Code::NotFound => ArcanaError::NotFound {
-            resource_type: "Resource",
-            id: status.message().to_string(),
-        },
-        tonic::Code::InvalidArgument => ArcanaError::Validation(status.message().to_string()),
-        tonic::Code::AlreadyExists => ArcanaError::Conflict(status.message().to_string()),
-        tonic::Code::Unauthenticated => ArcanaError::InvalidCredentials,
-        tonic::Code::PermissionDenied => ArcanaError::Forbidden(status.message().to_string()),
-        _ => ArcanaError::Internal(format!("gRPC error: {}", status.message())),
-    }
-}
-
-fn from_proto_auth_response(response: auth::AuthResponse) -> AuthResponse {
-    let user_info = response.user.map(|u| AuthUserInfo {
-        id: UserId::parse(&u.id).unwrap_or_else(|_| UserId::new()),
-        username: u.username,
-        email: u.email,
-        role: arcana_proto::convert::role_from_i32(u.role),
-        first_name: u.first_name,
-        last_name: u.last_name,
-    });
-
-    AuthResponse {
-        access_token: response.access_token,
-        refresh_token: response.refresh_token,
-        token_type: response.token_type,
-        expires_in: response.expires_in,
-        user: user_info.unwrap_or_else(|| AuthUserInfo {
-            id: UserId::new(),
-            username: String::new(),
-            email: String::new(),
-            role: arcana_core::UserRole::User,
-            first_name: None,
-            last_name: None,
-        }),
-    }
-}
-

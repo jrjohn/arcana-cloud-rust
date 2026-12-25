@@ -23,6 +23,7 @@ arcana-service.workspace = true
 arcana-rest.workspace = true
 arcana-grpc.workspace = true
 arcana-jobs.workspace = true
+arcana-plugin-runtime.workspace = true
 arcana-resilience.workspace = true
 axum.workspace = true
 tower-http.workspace = true
@@ -48,6 +49,12 @@ tonic.workspace = true
 criterion.workspace = true
 tower = { workspace = true, features = ["util"] }
 http-body-util = "0.1"
+ed25519-dalek.workspace = true
+hex.workspace = true
+redis.workspace = true
+tempfile = "3"
+testcontainers.workspace = true
+wat.workspace = true
 
 [[bench]]
 name = "protocol_benchmark"

@@ -29,6 +29,15 @@ pub trait ClaimsExt {
     /// and the caller is not `resource_owner_id`.
     fn require_role_or_owner(&self, role: UserRole, resource_owner_id: UserId) -> ArcanaResult<()>;
 
+    /// Requires acting on one's own account, or the specified role.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ArcanaError::Internal`] if the claims carry no user ID, or
+    /// [`ArcanaError::Forbidden`] if `account` is another user's and the
+    /// claims' role is below `role`.
+    fn require_self_or_role(&self, account: UserId, role: UserRole) -> ArcanaResult<()>;
+
     /// Checks if the user is the owner of a resource.
     fn is_owner(&self, resource_owner_id: UserId) -> bool;
 
@@ -79,6 +88,13 @@ impl ClaimsExt for Claims {
                 "You don't have permission to access this resource".to_string(),
             ))
         }
+    }
+
+    fn require_self_or_role(&self, account: UserId, role: UserRole) -> ArcanaResult<()> {
+        let own = self
+            .user_id()
+            .ok_or_else(|| ArcanaError::Internal("Missing user ID in token".to_string()))?;
+        if own == account { Ok(()) } else { self.require_role(role) }
     }
 
     fn is_owner(&self, resource_owner_id: UserId) -> bool {
@@ -275,6 +291,20 @@ mod tests {
         assert!(user_claims.require_admin().is_err());
         assert!(admin_claims.require_admin().is_ok());
         assert!(superadmin_claims.require_admin().is_ok()); // SuperAdmin has admin perms
+    }
+
+    #[test]
+    fn own_account_needs_no_role_and_a_broken_token_is_refused() {
+        let mut user = create_claims(UserRole::User);
+        let own = user.user_id().unwrap();
+        assert!(user.require_self_or_role(own, UserRole::Admin).is_ok());
+        assert!(matches!(user.require_self_or_role(UserId::new(), UserRole::Moderator), Err(ArcanaError::Forbidden(_))));
+        let moderator = create_claims(UserRole::Moderator);
+        assert!(moderator.require_self_or_role(UserId::new(), UserRole::Moderator).is_ok());
+        assert!(moderator.require_self_or_role(UserId::new(), UserRole::Admin).is_err());
+
+        user.user_id = None;
+        assert!(matches!(user.require_self_or_role(own, UserRole::User), Err(ArcanaError::Internal(_))));
     }
 
     #[test]

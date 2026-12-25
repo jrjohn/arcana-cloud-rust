@@ -4,7 +4,7 @@ use arcana_core::ArcanaError;
 use arcana_security::Claims;
 use axum::{
     extract::FromRequestParts,
-    http::{header::AUTHORIZATION, request::Parts, StatusCode},
+    http::{header::AUTHORIZATION, request::Parts, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -27,6 +27,25 @@ impl std::ops::Deref for AuthenticatedUser {
 
 /// Error type for authentication extraction.
 pub struct AuthError(ArcanaError);
+
+impl AuthError {
+    fn unauthorized(reason: &str) -> Self {
+        Self(ArcanaError::Unauthorized(reason.to_string()))
+    }
+}
+
+/// Tells a request without credentials from one with credentials of another scheme.
+fn require_bearer(headers: &HeaderMap) -> Result<(), AuthError> {
+    let header = headers
+        .get(AUTHORIZATION)
+        .and_then(|h| h.to_str().ok())
+        .ok_or_else(|| AuthError::unauthorized("Missing authorization header"))?;
+    if header.starts_with("Bearer ") {
+        Ok(())
+    } else {
+        Err(AuthError::unauthorized("Invalid authorization format"))
+    }
+}
 
 impl IntoResponse for AuthError {
     fn into_response(self) -> Response {
@@ -51,29 +70,15 @@ where
         reason = "axum's FromRequestParts is an async trait method; this extractor only reads request parts"
     )]
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        // Get the authorization header
-        let auth_header = parts
-            .headers
-            .get(AUTHORIZATION)
-            .and_then(|h| h.to_str().ok())
-            .ok_or_else(|| AuthError(ArcanaError::Unauthorized("Missing authorization header".to_string())))?;
+        require_bearer(&parts.headers)?;
 
-        // Verify the header has "Bearer " prefix
-        if !auth_header.starts_with("Bearer ") {
-            return Err(AuthError(ArcanaError::Unauthorized("Invalid authorization format".to_string())));
-        }
-
-        // Get claims from extensions (set by middleware if token was valid)
-        let claims = parts
+        // Set by `auth_middleware`; absent if the token was invalid or expired.
+        parts
             .extensions
             .get::<Claims>()
             .cloned()
-            .ok_or_else(|| {
-                // Claims not in extensions means the token was invalid or expired
-                AuthError(ArcanaError::Unauthorized("Invalid or expired token".to_string()))
-            })?;
-
-        Ok(AuthenticatedUser(claims))
+            .map(AuthenticatedUser)
+            .ok_or_else(|| AuthError::unauthorized("Invalid or expired token"))
     }
 }
 

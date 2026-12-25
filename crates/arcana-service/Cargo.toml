@@ -9,6 +9,9 @@ description = "Business logic service layer for Arcana Cloud Rust"
 [dependencies]
 arcana-core = { workspace = true, features = ["openapi"] }
 arcana-config.workspace = true
+arcana-jobs.workspace = true
+arcana-plugin-api.workspace = true
+arcana-plugin-runtime.workspace = true
 arcana-repository.workspace = true
 arcana-security.workspace = true
 async-trait.workspace = true
@@ -26,6 +29,7 @@ deadpool-redis.workspace = true
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 mockall.workspace = true
+parking_lot.workspace = true
 
 [lints]
 workspace = true

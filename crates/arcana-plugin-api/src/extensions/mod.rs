@@ -75,6 +75,23 @@ pub struct ServiceInfo {
     pub priority: i32,
 }
 
+/// Request the host passes to a plugin's `arcana_service_invoke` export, as
+/// JSON: `{"method": "...", "params": ...}`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServiceRequest<P> {
+    pub method: String,
+    pub params: P,
+}
+
+/// Reply of `arcana_service_invoke`, as JSON: `{"ok": ...}` or
+/// `{"error": "message"}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ServiceReply<T> {
+    Ok(T),
+    Error(String),
+}
+
 /// Event listener extension for plugins to handle platform events.
 pub trait EventListenerExtension: Send + Sync {
     /// Returns the event subscriptions.

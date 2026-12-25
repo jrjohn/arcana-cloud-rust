@@ -1,5 +1,9 @@
 //! API response types.
 
+mod job_response;
+
+pub use job_response::*;
+
 use arcana_core::{ArcanaError, ErrorResponse};
 use axum::{
     http::StatusCode,

@@ -10,8 +10,8 @@ use arcana_service::dto::{
 };
 use arcana_service::UserService;
 use async_trait::async_trait;
-use reqwest::{Client, StatusCode};
-use serde::{Deserialize, Serialize};
+use reqwest::{Client, RequestBuilder, Response, StatusCode};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
 use tracing::debug;
@@ -96,6 +96,18 @@ struct HttpPageResponse<T> {
     total_pages: u64,
 }
 
+impl From<HttpPageResponse<UserResponse>> for UserListResponse {
+    fn from(page: HttpPageResponse<UserResponse>) -> Self {
+        Self {
+            users: page.data,
+            page: page.page,
+            size: page.size,
+            total_elements: page.total_elements,
+            total_pages: page.total_pages,
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 struct HttpExistsResponse {
     exists: bool,
@@ -114,71 +126,39 @@ impl UserService for HttpUserServiceClient {
             last_name: request.last_name,
         };
 
-        let response = self
+        let request = self
             .client
             .post(self.url("/api/v1/users"))
-            .json(&http_request)
-            .send()
-            .await
-            .map_err(|e| ArcanaError::Internal(format!("HTTP error: {e}")))?;
-
-        handle_response(response).await
+            .json(&http_request);
+        fetch(request).await
     }
 
     async fn get_user(&self, id: UserId) -> ArcanaResult<UserResponse> {
         debug!("HTTP GetUser: {}", id);
 
-        let response = self
+        let request = self
             .client
-            .get(self.url(&format!("/api/v1/users/{id}")))
-            .send()
-            .await
-            .map_err(|e| ArcanaError::Internal(format!("HTTP error: {e}")))?;
-
-        handle_response(response).await
+            .get(self.url(&format!("/api/v1/users/{id}")));
+        fetch(request).await
     }
 
     async fn get_user_by_username(&self, username: &str) -> ArcanaResult<UserResponse> {
         debug!("HTTP GetUserByUsername: {}", username);
 
-        let response = self
+        let request = self
             .client
-            .get(self.url(&format!("/api/v1/users/username/{username}")))
-            .send()
-            .await
-            .map_err(|e| ArcanaError::Internal(format!("HTTP error: {e}")))?;
-
-        handle_response(response).await
+            .get(self.url(&format!("/api/v1/users/username/{username}")));
+        fetch(request).await
     }
 
     async fn list_users(&self, page: PageRequest) -> ArcanaResult<UserListResponse> {
         debug!("HTTP ListUsers: page={}, size={}", page.page, page.size);
 
-        let response = self
+        let request = self
             .client
             .get(self.url("/api/v1/users"))
-            .query(&[("page", page.page.to_string()), ("size", page.size.to_string())])
-            .send()
-            .await
-            .map_err(|e| ArcanaError::Internal(format!("HTTP error: {e}")))?;
-
-        let status = response.status();
-        if !status.is_success() {
-            return Err(map_http_error(status, &response.text().await.unwrap_or_default()));
-        }
-
-        let page_response: HttpPageResponse<UserResponse> = response
-            .json()
-            .await
-            .map_err(|e| ArcanaError::Internal(format!("JSON parse error: {e}")))?;
-
-        Ok(UserListResponse {
-            users: page_response.data,
-            page: page_response.page,
-            size: page_response.size,
-            total_elements: page_response.total_elements,
-            total_pages: page_response.total_pages,
-        })
+            .query(&[("page", page.page.to_string()), ("size", page.size.to_string())]);
+        fetch::<HttpPageResponse<UserResponse>>(request).await.map(Into::into)
     }
 
     async fn update_user(&self, id: UserId, request: UpdateUserRequest) -> ArcanaResult<UserResponse> {
@@ -190,15 +170,11 @@ impl UserService for HttpUserServiceClient {
             avatar_url: request.avatar_url,
         };
 
-        let response = self
+        let request = self
             .client
             .patch(self.url(&format!("/api/v1/users/{id}")))
-            .json(&http_request)
-            .send()
-            .await
-            .map_err(|e| ArcanaError::Internal(format!("HTTP error: {e}")))?;
-
-        handle_response(response).await
+            .json(&http_request);
+        fetch(request).await
     }
 
     async fn update_user_role(&self, id: UserId, request: UpdateUserRoleRequest) -> ArcanaResult<UserResponse> {
@@ -208,15 +184,11 @@ impl UserService for HttpUserServiceClient {
             role: format!("{:?}", request.role),
         };
 
-        let response = self
+        let request = self
             .client
             .patch(self.url(&format!("/api/v1/users/{id}/role")))
-            .json(&http_request)
-            .send()
-            .await
-            .map_err(|e| ArcanaError::Internal(format!("HTTP error: {e}")))?;
-
-        handle_response(response).await
+            .json(&http_request);
+        fetch(request).await
     }
 
     async fn update_user_status(&self, id: UserId, request: UpdateUserStatusRequest) -> ArcanaResult<UserResponse> {
@@ -227,15 +199,11 @@ impl UserService for HttpUserServiceClient {
             reason: request.reason,
         };
 
-        let response = self
+        let request = self
             .client
             .patch(self.url(&format!("/api/v1/users/{id}/status")))
-            .json(&http_request)
-            .send()
-            .await
-            .map_err(|e| ArcanaError::Internal(format!("HTTP error: {e}")))?;
-
-        handle_response(response).await
+            .json(&http_request);
+        fetch(request).await
     }
 
     async fn change_password(&self, _id: UserId, _request: ChangePasswordRequest) -> ArcanaResult<()> {
@@ -246,61 +214,24 @@ impl UserService for HttpUserServiceClient {
     async fn delete_user(&self, id: UserId) -> ArcanaResult<()> {
         debug!("HTTP DeleteUser: {}", id);
 
-        let response = self
+        let request = self
             .client
-            .delete(self.url(&format!("/api/v1/users/{id}")))
-            .send()
-            .await
-            .map_err(|e| ArcanaError::Internal(format!("HTTP error: {e}")))?;
-
-        let status = response.status();
-        if !status.is_success() {
-            return Err(map_http_error(status, &response.text().await.unwrap_or_default()));
-        }
-
-        Ok(())
+            .delete(self.url(&format!("/api/v1/users/{id}")));
+        send(request).await.map(|_| ())
     }
 
     async fn username_exists(&self, username: &str) -> ArcanaResult<bool> {
-        let response = self
+        let request = self
             .client
-            .get(self.url(&format!("/api/v1/users/username/{username}/exists")))
-            .send()
-            .await
-            .map_err(|e| ArcanaError::Internal(format!("HTTP error: {e}")))?;
-
-        let status = response.status();
-        if !status.is_success() {
-            return Err(map_http_error(status, &response.text().await.unwrap_or_default()));
-        }
-
-        let exists_response: HttpExistsResponse = response
-            .json()
-            .await
-            .map_err(|e| ArcanaError::Internal(format!("JSON parse error: {e}")))?;
-
-        Ok(exists_response.exists)
+            .get(self.url(&format!("/api/v1/users/username/{username}/exists")));
+        Ok(fetch::<HttpExistsResponse>(request).await?.exists)
     }
 
     async fn email_exists(&self, email: &str) -> ArcanaResult<bool> {
-        let response = self
+        let request = self
             .client
-            .get(self.url(&format!("/api/v1/users/email/{email}/exists")))
-            .send()
-            .await
-            .map_err(|e| ArcanaError::Internal(format!("HTTP error: {e}")))?;
-
-        let status = response.status();
-        if !status.is_success() {
-            return Err(map_http_error(status, &response.text().await.unwrap_or_default()));
-        }
-
-        let exists_response: HttpExistsResponse = response
-            .json()
-            .await
-            .map_err(|e| ArcanaError::Internal(format!("JSON parse error: {e}")))?;
-
-        Ok(exists_response.exists)
+            .get(self.url(&format!("/api/v1/users/email/{email}/exists")));
+        Ok(fetch::<HttpExistsResponse>(request).await?.exists)
     }
 }
 
@@ -314,14 +245,25 @@ pub fn create_http_user_service(base_url: &str) -> ArcanaResult<Arc<dyn UserServ
     Ok(Arc::new(client))
 }
 
-async fn handle_response<T: serde::de::DeserializeOwned>(response: reqwest::Response) -> ArcanaResult<T> {
-    let status = response.status();
-    if !status.is_success() {
-        let body = response.text().await.unwrap_or_default();
-        return Err(map_http_error(status, &body));
-    }
+/// Sends a request; an error status becomes a domain error.
+async fn send(request: RequestBuilder) -> ArcanaResult<Response> {
+    let response = request
+        .send()
+        .await
+        .map_err(|e| ArcanaError::Internal(format!("HTTP error: {e}")))?;
 
-    response
+    let status = response.status();
+    if status.is_success() {
+        Ok(response)
+    } else {
+        Err(map_http_error(status, &response.text().await.unwrap_or_default()))
+    }
+}
+
+/// Sends a request and reads the JSON reply.
+async fn fetch<T: DeserializeOwned>(request: RequestBuilder) -> ArcanaResult<T> {
+    send(request)
+        .await?
         .json()
         .await
         .map_err(|e| ArcanaError::Internal(format!("JSON parse error: {e}")))
@@ -352,5 +294,67 @@ mod tests {
 
         let client_trailing = HttpUserServiceClient::new("http://localhost:8080/").unwrap();
         assert_eq!(client_trailing.url("/api/v1/users"), "http://localhost:8080/api/v1/users");
+    }
+
+    /// Answers one request with `status` and `body`; returns the URL and the request it saw.
+    async fn one_reply(status: &str, body: &str) -> (String, tokio::task::JoinHandle<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let reply = format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = vec![0; 8192];
+            let read = socket.read(&mut request).await.unwrap();
+            socket.write_all(reply.as_bytes()).await.unwrap();
+            String::from_utf8_lossy(&request[..read]).into_owned()
+        });
+        (url, server)
+    }
+
+    #[tokio::test]
+    async fn list_reads_the_page_of_the_reply() {
+        let body = r#"{"data":[],"page":1,"size":5,"total_elements":7,"total_pages":2}"#;
+        let (url, server) = one_reply("200 OK", body).await;
+
+        let list = HttpUserServiceClient::new(&url).unwrap().list_users(PageRequest::new(1, 5)).await.unwrap();
+
+        assert_eq!((list.page, list.size, list.total_elements, list.total_pages), (1, 5, 7, 2));
+        assert!(server.await.unwrap().starts_with("GET /api/v1/users?page=1&size=5 "));
+    }
+
+    #[tokio::test]
+    async fn exists_and_delete_read_the_status() {
+        let (url, _server) = one_reply("200 OK", r#"{"exists":true}"#).await;
+        assert!(HttpUserServiceClient::new(&url).unwrap().username_exists("alice").await.unwrap());
+
+        let (url, server) = one_reply("204 No Content", "").await;
+        HttpUserServiceClient::new(&url).unwrap().delete_user(UserId::new()).await.unwrap();
+        assert!(server.await.unwrap().starts_with("DELETE /api/v1/users/"));
+
+        let (url, _server) = one_reply("403 Forbidden", "no").await;
+        let err = HttpUserServiceClient::new(&url).unwrap().delete_user(UserId::new()).await.unwrap_err();
+        assert!(matches!(err, ArcanaError::Forbidden(message) if message == "no"));
+    }
+
+    #[tokio::test]
+    async fn create_sends_every_field_and_reports_failures() {
+        let request = || CreateUserRequest {
+            username: "alice".into(),
+            email: "alice@example.com".into(),
+            password: "pw".into(),
+            first_name: Some("Alice".into()),
+            last_name: None,
+        };
+
+        let (url, server) = one_reply("409 Conflict", "taken").await;
+        let err = HttpUserServiceClient::new(&url).unwrap().create_user(request()).await.unwrap_err();
+        assert!(matches!(err, ArcanaError::Conflict(message) if message == "taken"));
+        assert!(server.await.unwrap().starts_with("POST /api/v1/users "));
+
+        let (url, _server) = one_reply("201 Created", "not json").await;
+        let err = HttpUserServiceClient::new(&url).unwrap().create_user(request()).await.unwrap_err();
+        assert!(matches!(err, ArcanaError::Internal(message) if message.starts_with("JSON parse error")));
     }
 }

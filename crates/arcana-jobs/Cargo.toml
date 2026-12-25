@@ -39,6 +39,7 @@ metrics.workspace = true
 
 [dev-dependencies]
 tokio-test.workspace = true
+testcontainers.workspace = true
 
 [lints]
 workspace = true

@@ -1,6 +1,6 @@
 //! Redis-backed [`SchedulerStore`]: one leader across all scheduler replicas.
 
-use super::RedisKeys;
+use super::{scripts, RedisKeys};
 use crate::error::JobResult;
 use crate::scheduler_store::SchedulerStore;
 use async_trait::async_trait;
@@ -8,8 +8,9 @@ use chrono::{DateTime, Utc};
 use deadpool_redis::Pool;
 use redis::AsyncCommands;
 use std::time::Duration;
+use tracing::warn;
 
-/// Leader lock (`SET NX EX`) and last-run keys in Redis.
+/// Leader lock (a key with a TTL, holding its owner) and last-run keys in Redis.
 pub struct RedisSchedulerStore {
     pool: Pool,
     keys: RedisKeys,
@@ -34,58 +35,40 @@ impl RedisSchedulerStore {
 impl SchedulerStore for RedisSchedulerStore {
     async fn try_acquire_leadership(&self, owner: &str, ttl: Duration) -> JobResult<bool> {
         let mut conn = self.pool.get().await?;
-        let lock_key = self.keys.scheduler_lock();
-        let ttl_secs = i64::try_from(ttl.as_secs().max(1)).unwrap_or(i64::MAX);
-
-        let acquired: Option<String> = redis::cmd("SET")
-            .arg(&lock_key)
-            .arg(owner)
-            .arg("NX")
-            .arg("EX")
-            .arg(ttl_secs)
-            .query_async(&mut *conn)
-            .await?;
-        if acquired.is_some() {
-            return Ok(true);
-        }
-
-        let current: Option<String> = conn.get(&lock_key).await?;
-        if current.as_deref() == Some(owner) {
-            let _: () = conn.expire(&lock_key, ttl_secs).await?;
-            return Ok(true);
-        }
-        Ok(false)
+        let ttl_ms = u64::try_from(ttl.as_millis().max(1)).unwrap_or(u64::MAX);
+        scripts::acquire_or_extend(&mut conn, &self.keys.scheduler_lock(), owner, ttl_ms).await
     }
 
     async fn release_leadership(&self, owner: &str) -> JobResult<()> {
         let mut conn = self.pool.get().await?;
-        let lua_script = r#"
-            if redis.call("get", KEYS[1]) == ARGV[1] then
-                return redis.call("del", KEYS[1])
-            else
-                return 0
-            end
-        "#;
-        let _: i32 = redis::Script::new(lua_script)
-            .key(self.keys.scheduler_lock())
-            .arg(owner)
-            .invoke_async(&mut *conn)
-            .await?;
+        scripts::delete_if_owned(&mut conn, &self.keys.scheduler_lock(), owner).await?;
         Ok(())
     }
 
     async fn last_run(&self, name: &str) -> JobResult<Option<DateTime<Utc>>> {
         let mut conn = self.pool.get().await?;
-        let raw: Option<String> = conn.get(self.last_run_key(name)).await?;
-        Ok(raw
-            .and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
-            .map(Into::into))
+        let key = self.last_run_key(name);
+        let raw: Option<String> = conn.get(&key).await?;
+        let Some(raw) = raw else { return Ok(None) };
+        if let Ok(at) = DateTime::parse_from_rfc3339(&raw) {
+            return Ok(Some(at.into()));
+        }
+        // An unreadable value would never match in `claim_run` and would block
+        // this cron job for good.
+        warn!(job_name = %name, value = %raw, "Discarding unreadable last-run timestamp");
+        scripts::delete_if_owned(&mut conn, &key, &raw).await?;
+        Ok(None)
     }
 
-    async fn set_last_run(&self, name: &str, at: DateTime<Utc>) -> JobResult<()> {
+    async fn claim_run(
+        &self,
+        name: &str,
+        previous: Option<DateTime<Utc>>,
+        at: DateTime<Utc>,
+    ) -> JobResult<bool> {
         let mut conn = self.pool.get().await?;
-        let _: () = conn.set(self.last_run_key(name), at.to_rfc3339()).await?;
-        Ok(())
+        let previous = previous.map(|at| at.to_rfc3339());
+        scripts::compare_and_set(&mut conn, &self.last_run_key(name), previous.as_deref(), &at.to_rfc3339()).await
     }
 
     async fn clear_last_run(&self, name: &str) -> JobResult<()> {

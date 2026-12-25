@@ -23,8 +23,18 @@ pub trait SchedulerStore: Send + Sync {
     /// When the cron job `name` was last enqueued.
     async fn last_run(&self, name: &str) -> JobResult<Option<DateTime<Utc>>>;
 
-    /// Records that the cron job `name` was enqueued at `at`.
-    async fn set_last_run(&self, name: &str, at: DateTime<Utc>) -> JobResult<()>;
+    /// Records that the cron job `name` runs at `at`, but only if its last run
+    /// is still `previous`. Returns whether the slot is the caller's.
+    ///
+    /// The leader lock alone does not make a slot fire once: a leader that
+    /// stalls past the lock's TTL wakes up still believing it leads. Whoever
+    /// claims the slot first gets it; the other sees `false`.
+    async fn claim_run(
+        &self,
+        name: &str,
+        previous: Option<DateTime<Utc>>,
+        at: DateTime<Utc>,
+    ) -> JobResult<bool>;
 
     /// Forgets the last run of `name` (so a failed enqueue is retried).
     async fn clear_last_run(&self, name: &str) -> JobResult<()>;

@@ -122,21 +122,19 @@ impl ArcanaError {
     #[must_use]
     pub const fn status_code(&self) -> u16 {
         match self {
-            Self::NotFound { .. } => 404,
+            Self::NotFound { .. } | Self::PluginNotFound(_) => 404,
             Self::Validation(_) | Self::BusinessRule(_) => 400,
             Self::Conflict(_) => 409,
             Self::Unauthorized(_) | Self::InvalidToken(_) | Self::TokenExpired | Self::InvalidCredentials => 401,
             Self::Forbidden(_) => 403,
             Self::CircuitBreakerOpen(_) | Self::Timeout(_) => 503,
             Self::RateLimitExceeded => 429,
-            Self::ExternalService { .. } => 502,
+            Self::ExternalService { .. } | Self::PluginExecution { .. } => 502,
             Self::Database(_)
             | Self::Configuration(_)
             | Self::Cache(_)
             | Self::Plugin { .. }
-            | Self::PluginNotFound(_)
             | Self::PluginLoading(_)
-            | Self::PluginExecution { .. }
             | Self::SsrRendering(_)
             | Self::JsRuntime(_)
             | Self::Internal(_)

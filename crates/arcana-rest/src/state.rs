@@ -3,8 +3,7 @@
 //! This module provides the application state used by Axum handlers.
 //! Services are resolved from a Shaku module and stored in the state.
 
-use arcana_jobs::JobQueueInterface;
-use arcana_service::{AuthService, UserService};
+use arcana_service::{AuthService, JobService, PluginService, UserService};
 use shaku::{HasComponent, Module};
 use std::sync::Arc;
 
@@ -18,8 +17,10 @@ pub struct AppState {
     pub user_service: Arc<dyn UserService>,
     /// Authentication service.
     pub auth_service: Arc<dyn AuthService>,
-    /// Job queue interface (optional, only available when Redis is configured).
-    pub job_queue: Option<Arc<dyn JobQueueInterface>>,
+    /// Job management (`None` unless this process connects its job queue).
+    pub job_service: Option<Arc<dyn JobService>>,
+    /// Plugin service (`None` while `plugins.enabled` is false).
+    pub plugin_service: Option<Arc<dyn PluginService>>,
 }
 
 impl AppState {
@@ -31,20 +32,22 @@ impl AppState {
         Self {
             user_service,
             auth_service,
-            job_queue: None,
+            job_service: None,
+            plugin_service: None,
         }
     }
 
-    /// Creates a new application state with job queue support.
+    /// Creates a new application state with job management.
     pub fn with_jobs(
         user_service: Arc<dyn UserService>,
         auth_service: Arc<dyn AuthService>,
-        job_queue: Arc<dyn JobQueueInterface>,
+        job_service: Arc<dyn JobService>,
     ) -> Self {
         Self {
             user_service,
             auth_service,
-            job_queue: Some(job_queue),
+            job_service: Some(job_service),
+            plugin_service: None,
         }
     }
 
@@ -59,19 +62,28 @@ impl AppState {
         Self {
             user_service: module.resolve(),
             auth_service: module.resolve(),
-            job_queue: None,
+            job_service: None,
+            plugin_service: None,
         }
     }
 
-    /// Creates application state with job queue from a Shaku module.
-    pub fn from_module_with_jobs<M>(module: &M, job_queue: Arc<dyn JobQueueInterface>) -> Self
+    /// Creates application state with job management from a Shaku module.
+    pub fn from_module_with_jobs<M>(module: &M, job_service: Arc<dyn JobService>) -> Self
     where
         M: Module + HasComponent<dyn UserService> + HasComponent<dyn AuthService>,
     {
         Self {
             user_service: module.resolve(),
             auth_service: module.resolve(),
-            job_queue: Some(job_queue),
+            job_service: Some(job_service),
+            plugin_service: None,
         }
+    }
+
+    /// Sets the plugin service; `None` leaves the plugin endpoints answering `404`.
+    #[must_use]
+    pub fn with_plugins(mut self, plugin_service: Option<Arc<dyn PluginService>>) -> Self {
+        self.plugin_service = plugin_service;
+        self
     }
 }
