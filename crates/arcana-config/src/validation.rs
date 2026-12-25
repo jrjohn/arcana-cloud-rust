@@ -602,17 +602,26 @@ mod tests {
 
     #[test]
     fn test_jwt_secret_length_limit() {
-        let mut config = valid_config();
-        config.security.jwt_secret = String::new();
-        let missing = format_validation_errors(&ConfigValidator::validate(&config).unwrap_err());
-        assert!(missing.contains("JWT secret is required: set ARCANA_SECURITY__JWT_SECRET"));
+        for (length, expected) in [
+            (
+                0,
+                Some("JWT secret is required: set ARCANA_SECURITY__JWT_SECRET"),
+            ),
+            (31, Some("JWT secret too short: 31 characters")),
+            (32, None),
+        ] {
+            let mut config = valid_config();
+            let value: String = std::iter::repeat_n('a', length).collect();
+            config.security.jwt_secret = value;
 
-        config.security.jwt_secret = "a".repeat(31);
-        let short = format_validation_errors(&ConfigValidator::validate(&config).unwrap_err());
-        assert!(short.contains("JWT secret too short: 31 characters"));
-
-        config.security.jwt_secret = "a".repeat(32);
-        assert!(ConfigValidator::validate(&config).is_ok());
+            let message = ConfigValidator::validate(&config)
+                .err()
+                .map(|errors| format_validation_errors(&errors));
+            match expected {
+                Some(text) => assert!(message.unwrap().contains(text), "{length} characters"),
+                None => assert_eq!(message, None),
+            }
+        }
     }
 
     #[test]
