@@ -140,3 +140,59 @@ message DeleteResult {
 message CountResult {
   uint64 count = 1;
 }
+
+// Sessions behind refresh tokens, for the service tier of a distributed deployment
+service SessionRepositoryService {
+  // Record a new session; not saved if the user has changed since it was read
+  rpc SaveSession(SaveSessionRequest) returns (SessionSaved);
+
+  // Replace the session's refresh token; not rotated if it is no longer accepted
+  rpc RotateSession(RotateSessionRequest) returns (SessionRotated);
+
+  // End one session, or every session, of a user
+  rpc RevokeSessions(RevokeSessionsRequest) returns (SessionsRevoked);
+}
+
+// A session, with the hash (never the value) of its refresh token
+message SessionData {
+  string id = 1;
+  string session_id = 2;
+  string token_hash = 3;
+  arcana.common.Timestamp expires_at = 4;
+  arcana.common.Timestamp created_at = 5;
+  optional string device_id = 6;
+  optional string user_agent = 7;
+  optional string ip_address = 8;
+}
+
+message SaveSessionRequest {
+  SessionData session = 1;
+  // The owner, as read when the credentials were checked
+  UserData user = 2;
+}
+
+message SessionSaved {
+  bool saved = 1;
+}
+
+message RotateSessionRequest {
+  string user_id = 1;
+  string session_id = 2;
+  string presented_hash = 3;
+  string next_hash = 4;
+  arcana.common.Timestamp expires_at = 5;
+}
+
+message SessionRotated {
+  bool rotated = 1;
+}
+
+message RevokeSessionsRequest {
+  string user_id = 1;
+  // Absent: every session of the user
+  optional string session_id = 2;
+}
+
+message SessionsRevoked {
+  uint64 revoked = 1;
+}

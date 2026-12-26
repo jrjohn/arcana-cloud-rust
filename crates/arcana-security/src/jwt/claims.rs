@@ -47,7 +47,8 @@ pub struct Claims {
     /// JWT ID (unique identifier for this token).
     pub jti: String,
 
-    /// Session ID for refresh token invalidation.
+    /// The session the token belongs to; logging out ends it. Access tokens
+    /// issued before sessions were stored have none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
 }

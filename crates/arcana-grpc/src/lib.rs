@@ -33,7 +33,7 @@ mod tests {
     use arcana_security::{Claims, TokenProvider};
     use arcana_service::{
         AuthResponse, AuthService, AuthUserInfo, ChangePasswordRequest, CreateUserRequest,
-        LoginRequest, MessageResponse, RefreshTokenRequest, RegisterRequest, UpdateUserRequest,
+        LoginRequest, LogoutScope, MessageResponse, RefreshTokenRequest, RegisterRequest, UpdateUserRequest,
         UpdateUserRoleRequest, UpdateUserStatusRequest, UserListResponse, UserResponse, UserService,
     };
     use async_trait::async_trait;
@@ -167,6 +167,7 @@ mod tests {
     struct MockAuthService {
         token_provider: Arc<TokenProvider>,
         users: Arc<Mutex<HashMap<UserId, User>>>,
+        logouts: Mutex<Vec<(UserId, LogoutScope)>>,
     }
 
     impl MockAuthService {
@@ -174,6 +175,7 @@ mod tests {
             Self {
                 token_provider: Arc::new(TokenProvider::new(config).expect("test JWT secret")),
                 users: Arc::new(Mutex::new(HashMap::new())),
+                logouts: Mutex::default(),
             }
         }
 
@@ -273,7 +275,8 @@ mod tests {
             self.token_provider.validate_access_token(token)
         }
 
-        async fn logout(&self, _user_id: UserId) -> ArcanaResult<MessageResponse> {
+        async fn logout(&self, user_id: UserId, scope: LogoutScope) -> ArcanaResult<MessageResponse> {
+            self.logouts.lock().unwrap().push((user_id, scope));
             Ok(MessageResponse::new("Successfully logged out"))
         }
 
@@ -609,6 +612,8 @@ mod tests {
 
         let request = Request::new(auth::LogoutRequest {
             all_sessions: false,
+            user_id: UserId::new().to_string(),
+            session_id: None,
         });
 
         let result = auth::auth_service_server::AuthService::logout(&service, request).await;
@@ -750,10 +755,30 @@ mod tests {
 
         let refresh = RefreshTokenRequest { refresh_token: registered.refresh_token };
         assert!(!client.refresh_token(refresh).await.unwrap().access_token.is_empty());
-        client.logout(registered.user.id).await.unwrap();
+        let session = LogoutScope::Session(claims.session_id.clone());
+        client.logout(registered.user.id, session).await.unwrap();
 
         let unknown = LoginRequest { username_or_email: "nobody".into(), password: "x".into(), device_id: None };
         assert!(matches!(client.login(unknown).await, Err(ArcanaError::InvalidCredentials)));
+    }
+
+    #[tokio::test]
+    async fn a_grpc_logout_reaches_the_service_and_must_name_the_user() {
+        use arcana_proto::auth::{auth_service_server::AuthService as _, LogoutRequest};
+        let mock = Arc::new(MockAuthService::new(create_test_security_config()));
+        let service = AuthGrpcService::new(mock.clone());
+        let id = UserId::new();
+
+        let one = LogoutRequest { all_sessions: false, user_id: id.to_string(), session_id: Some("s".into()) };
+        service.logout(Request::new(one)).await.unwrap();
+        let all = LogoutRequest { all_sessions: true, user_id: id.to_string(), session_id: None };
+        service.logout(Request::new(all)).await.unwrap();
+        // Nobody to log out: an error, not a success that did nothing.
+        let nobody = service.logout(Request::new(LogoutRequest::default())).await.unwrap_err();
+        assert_eq!(nobody.code(), tonic::Code::InvalidArgument);
+
+        let expected = [(id, LogoutScope::Session(Some("s".into()))), (id, LogoutScope::AllSessions)];
+        assert_eq!(*mock.logouts.lock().unwrap(), expected);
     }
 
     #[tokio::test]

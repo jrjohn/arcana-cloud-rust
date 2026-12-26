@@ -6,13 +6,14 @@ depending on who is expected to call the service.
 | gRPC service | Caller | Credential |
 |---|---|---|
 | `grpc.health.v1.Health` | probes | none |
-| `RepositoryService` (repository tier) | service tier | shared secret |
+| `RepositoryService`, `SessionRepositoryService` (repository tier) | service tier | shared secret |
 | `UserService`, `AuthService` (service tier / monolith) | controller tier | shared secret |
 | `WorkerService` | internal workers | shared secret |
 | `JobQueueService` | external clients | user JWT (`authorization: Bearer <access token>`) |
 
 `UserService` and `AuthService` take no end-user identity: the controller has
-already authenticated the user over REST before it calls them. They are
+already authenticated the user over REST before it calls them, and names the
+user and session in `Logout`. They are
 therefore inter-layer endpoints, not a public API; external clients use REST.
 
 Calls without a valid credential are rejected with `UNAUTHENTICATED` before

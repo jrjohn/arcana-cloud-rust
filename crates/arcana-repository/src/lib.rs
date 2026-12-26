@@ -30,7 +30,9 @@
 //!
 //! There is one production path: `UserRepositoryImpl` → `UserDao` →
 //! `MySqlUserDaoImpl`. The remote tier (`remote::RemoteUserRepository`) is the
-//! only other `UserRepository` implementation.
+//! only other `UserRepository` implementation. Sessions follow the same chain:
+//! `SessionRepositoryImpl` → `SessionDao` → `MySqlSessionDaoImpl`, remotely
+//! `remote::RemoteSessionRepository`.
 
 pub mod dao;
 pub mod pool;
@@ -39,13 +41,13 @@ pub mod r#impl;
 pub mod remote;
 mod sql_convert;
 
-pub use dao::UserDao;
+pub use dao::{SessionDao, TokenRotation, UserDao};
 pub use pool::*;
 pub use traits::*;
-pub use r#impl::UserRepositoryImpl;
+pub use r#impl::{SessionRepositoryImpl, UserRepositoryImpl};
 
 // Re-export the DAO implementation for convenience
-pub use dao::MySqlUserDaoImpl;
+pub use dao::{MySqlSessionDaoImpl, MySqlUserDaoImpl};
 
 #[cfg(test)]
 mod tests {

@@ -16,13 +16,14 @@ service AuthService {
   // Login with credentials
   rpc Login(LoginRequest) returns (AuthResponse);
 
-  // Refresh access token
+  // Exchange a refresh token for a new token pair; each refresh token works once
   rpc RefreshToken(RefreshTokenRequest) returns (AuthResponse);
 
   // Validate a token
   rpc ValidateToken(ValidateTokenRequest) returns (ValidateTokenResponse);
 
-  // Logout
+  // End the session (or all sessions) of a user. Its refresh tokens are refused
+  // from then on; access tokens stay valid until they expire
   rpc Logout(LogoutRequest) returns (arcana.common.Empty);
 
   // Get current user
@@ -85,7 +86,13 @@ message ValidateTokenResponse {
 
 // Logout request
 message LogoutRequest {
+  // End every session of the user instead of one
   bool all_sessions = 1;
+  // The user to log out. Required
+  string user_id = 2;
+  // The session to end: `session_id` of the access token. Absent for an access
+  // token from before sessions were stored, which has no session to end
+  optional string session_id = 3;
 }
 
 // Current user response

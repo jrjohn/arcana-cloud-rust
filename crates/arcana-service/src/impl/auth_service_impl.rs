@@ -1,13 +1,15 @@
 //! Authentication service implementation.
 
+use super::session_impl::Sessions;
 use crate::auth_service::AuthService;
 use crate::dto::{
-    AuthResponse, AuthUserInfo, LoginRequest, MessageResponse, RefreshTokenRequest, RegisterRequest,
+    AuthResponse, AuthUserInfo, LoginRequest, LogoutScope, MessageResponse, RefreshTokenRequest,
+    RegisterRequest,
 };
 use arcana_config::SecurityConfig;
 use arcana_core::{ArcanaError, ArcanaResult, UserId, ValidateExt};
 use arcana_core::{Email, User, UserStatus};
-use arcana_repository::UserRepository;
+use arcana_repository::{SessionRepository, UserRepository};
 use arcana_security::{Claims, PasswordHasher, PasswordHasherInterface, TokenProvider, TokenProviderInterface};
 use async_trait::async_trait;
 use shaku::Component;
@@ -19,6 +21,7 @@ pub struct AuthServiceImpl<R: UserRepository> {
     user_repository: Arc<R>,
     password_hasher: Arc<PasswordHasher>,
     token_provider: Arc<TokenProvider>,
+    session_repository: Arc<dyn SessionRepository>,
 }
 
 impl<R: UserRepository> AuthServiceImpl<R> {
@@ -31,38 +34,19 @@ impl<R: UserRepository> AuthServiceImpl<R> {
         user_repository: Arc<R>,
         password_hasher: Arc<PasswordHasher>,
         security_config: Arc<SecurityConfig>,
+        session_repository: Arc<dyn SessionRepository>,
     ) -> ArcanaResult<Self> {
         let token_provider = Arc::new(TokenProvider::new(security_config)?);
         Ok(Self {
             user_repository,
             password_hasher,
             token_provider,
+            session_repository,
         })
     }
 
-    /// Creates an auth response for a user.
-    fn create_auth_response(&self, user: &User) -> ArcanaResult<AuthResponse> {
-        let tokens = self.token_provider.generate_tokens(
-            user.id,
-            &user.username,
-            user.email.as_str(),
-            user.role,
-        )?;
-
-        Ok(AuthResponse {
-            access_token: tokens.access_token,
-            refresh_token: tokens.refresh_token,
-            token_type: tokens.token_type,
-            expires_in: tokens.access_expires_at - chrono::Utc::now().timestamp(),
-            user: AuthUserInfo {
-                id: user.id,
-                username: user.username.clone(),
-                email: user.email.to_string(),
-                role: user.role,
-                first_name: user.first_name.clone(),
-                last_name: user.last_name.clone(),
-            },
-        })
+    fn sessions(&self) -> Sessions<'_> {
+        Sessions { tokens: &*self.token_provider, store: &*self.session_repository }
     }
 }
 
@@ -115,7 +99,7 @@ impl<R: UserRepository + 'static> AuthService for AuthServiceImpl<R> {
         info!("User registered: {}", saved_user.id);
 
         // Generate tokens
-        self.create_auth_response(&saved_user)
+        self.sessions().open(&saved_user).await
     }
 
     async fn login(&self, request: LoginRequest) -> ArcanaResult<AuthResponse> {
@@ -151,15 +135,16 @@ impl<R: UserRepository + 'static> AuthService for AuthServiceImpl<R> {
             return Err(ArcanaError::InvalidCredentials);
         }
 
-        // Update last login
+        // Before the last login is recorded, which writes the whole user: an
+        // account that has changed since it was read must not be written back.
+        let response = self.sessions().open(&user).await?;
+
         let mut updated_user = user.clone();
         updated_user.record_login();
         let _ = self.user_repository.update(&updated_user).await;
 
         info!("User logged in: {}", user.id);
-
-        // Generate tokens
-        self.create_auth_response(&user)
+        Ok(response)
     }
 
     async fn refresh_token(&self, request: RefreshTokenRequest) -> ArcanaResult<AuthResponse> {
@@ -183,24 +168,17 @@ impl<R: UserRepository + 'static> AuthService for AuthServiceImpl<R> {
             return Err(ArcanaError::Forbidden("Account is not active".to_string()));
         }
 
+        let response = self.sessions().renew(&user, &claims, &request.refresh_token).await?;
         info!("Token refreshed for user: {}", user.id);
-
-        // Generate new tokens
-        self.create_auth_response(&user)
+        Ok(response)
     }
 
     async fn validate_token(&self, token: &str) -> ArcanaResult<Claims> {
         self.token_provider.validate_access_token(token)
     }
 
-    async fn logout(&self, user_id: UserId) -> ArcanaResult<MessageResponse> {
-        debug!("Logging out user: {}", user_id);
-
-        // In a full implementation, you would invalidate refresh tokens in the database
-        // For now, we just return success (tokens will expire naturally)
-
-        info!("User logged out: {}", user_id);
-        Ok(MessageResponse::new("Successfully logged out"))
+    async fn logout(&self, user_id: UserId, scope: LogoutScope) -> ArcanaResult<MessageResponse> {
+        self.sessions().end(user_id, &scope).await
     }
 
     async fn get_current_user(&self, claims: &Claims) -> ArcanaResult<AuthUserInfo> {
@@ -244,32 +222,13 @@ pub struct AuthServiceComponent {
     password_hasher: Arc<dyn PasswordHasherInterface>,
     #[shaku(inject)]
     token_provider: Arc<dyn TokenProviderInterface>,
+    #[shaku(inject)]
+    session_repository: Arc<dyn SessionRepository>,
 }
 
 impl AuthServiceComponent {
-    /// Creates an auth response for a user.
-    fn create_auth_response(&self, user: &User) -> ArcanaResult<AuthResponse> {
-        let tokens = self.token_provider.generate_tokens(
-            user.id,
-            &user.username,
-            user.email.as_str(),
-            user.role,
-        )?;
-
-        Ok(AuthResponse {
-            access_token: tokens.access_token,
-            refresh_token: tokens.refresh_token,
-            token_type: tokens.token_type,
-            expires_in: tokens.access_expires_at - chrono::Utc::now().timestamp(),
-            user: AuthUserInfo {
-                id: user.id,
-                username: user.username.clone(),
-                email: user.email.to_string(),
-                role: user.role,
-                first_name: user.first_name.clone(),
-                last_name: user.last_name.clone(),
-            },
-        })
+    fn sessions(&self) -> Sessions<'_> {
+        Sessions { tokens: &*self.token_provider, store: &*self.session_repository }
     }
 }
 
@@ -313,7 +272,7 @@ impl AuthService for AuthServiceComponent {
 
         info!("User registered: {}", saved_user.id);
 
-        self.create_auth_response(&saved_user)
+        self.sessions().open(&saved_user).await
     }
 
     async fn login(&self, request: LoginRequest) -> ArcanaResult<AuthResponse> {
@@ -345,13 +304,16 @@ impl AuthService for AuthServiceComponent {
             return Err(ArcanaError::InvalidCredentials);
         }
 
+        // Before the last login is recorded, which writes the whole user: an
+        // account that has changed since it was read must not be written back.
+        let response = self.sessions().open(&user).await?;
+
         let mut updated_user = user.clone();
         updated_user.record_login();
         let _ = self.user_repository.update(&updated_user).await;
 
         info!("User logged in: {}", user.id);
-
-        self.create_auth_response(&user)
+        Ok(response)
     }
 
     async fn refresh_token(&self, request: RefreshTokenRequest) -> ArcanaResult<AuthResponse> {
@@ -373,20 +335,17 @@ impl AuthService for AuthServiceComponent {
             return Err(ArcanaError::Forbidden("Account is not active".to_string()));
         }
 
+        let response = self.sessions().renew(&user, &claims, &request.refresh_token).await?;
         info!("Token refreshed for user: {}", user.id);
-
-        self.create_auth_response(&user)
+        Ok(response)
     }
 
     async fn validate_token(&self, token: &str) -> ArcanaResult<Claims> {
         self.token_provider.validate_access_token(token)
     }
 
-    async fn logout(&self, user_id: UserId) -> ArcanaResult<MessageResponse> {
-        debug!("Logging out user: {}", user_id);
-
-        info!("User logged out: {}", user_id);
-        Ok(MessageResponse::new("Successfully logged out"))
+    async fn logout(&self, user_id: UserId, scope: LogoutScope) -> ArcanaResult<MessageResponse> {
+        self.sessions().end(user_id, &scope).await
     }
 
     async fn get_current_user(&self, claims: &Claims) -> ArcanaResult<AuthUserInfo> {
@@ -419,12 +378,14 @@ impl std::fmt::Debug for AuthServiceComponent {
 
 #[cfg(test)]
 mod tests {
+    use super::super::session_impl::testing::MemorySessions;
     use super::*;
     use arcana_core::Page;
     use arcana_core::{Email, User, UserRole, UserStatus};
     use arcana_security::Claims;
     use async_trait::async_trait;
     use std::collections::HashMap;
+    use std::sync::atomic::Ordering;
     use std::sync::Mutex;
 
     /// Mock user repository for testing.
@@ -555,6 +516,7 @@ mod tests {
             Arc::new(repo),
             Arc::new(PasswordHasher::new()),
             create_test_config(),
+            Arc::new(MemorySessions::default()),
         ).expect("test JWT secret")
     }
 
@@ -811,7 +773,7 @@ mod tests {
         let repo = MockUserRepository::with_user(user);
         let service = create_auth_service(repo);
 
-        let result = service.logout(user_id).await;
+        let result = service.logout(user_id, LogoutScope::AllSessions).await;
         assert!(result.is_ok());
         assert!(result.unwrap().message.contains("logged out"));
     }
@@ -843,7 +805,7 @@ mod tests {
         let repo = MockUserRepository::with_user(user.clone());
         let service = create_auth_service(repo);
 
-        let response = service.create_auth_response(&user);
+        let response = service.sessions().open(&user).await;
         assert!(response.is_ok());
         let auth = response.unwrap();
         assert!(!auth.access_token.is_empty());
@@ -994,5 +956,136 @@ mod tests {
         // If it fails, that's expected behavior for case-sensitive lookup
         // If it succeeds, that means case-insensitive lookup is supported
         let _ = result; // Either is acceptable
+    }
+
+    // ---- sessions: both implementations of the service behave the same ----
+
+    /// Both implementations, each with its own store, for the same user.
+    fn both_services(user: &User) -> [(Arc<dyn AuthService>, Arc<MemorySessions>); 2] {
+        let (one, two) = (Arc::new(MemorySessions::default()), Arc::new(MemorySessions::default()));
+        let generic = AuthServiceImpl::new(
+            Arc::new(MockUserRepository::with_user(user.clone())),
+            Arc::new(PasswordHasher::new()),
+            create_test_config(),
+            one.clone(),
+        )
+        .expect("test JWT secret");
+        let component = AuthServiceComponent {
+            user_repository: Arc::new(MockUserRepository::with_user(user.clone())),
+            password_hasher: Arc::new(PasswordHasher::new()),
+            token_provider: Arc::new(TokenProvider::new(create_test_config()).expect("test JWT secret")),
+            session_repository: two.clone(),
+        };
+        [(Arc::new(generic), one), (Arc::new(component), two)]
+    }
+
+    async fn sign_in(service: &dyn AuthService) -> AuthResponse {
+        let request = LoginRequest {
+            username_or_email: "testuser".to_string(),
+            password: "Password123".to_string(),
+            device_id: None,
+        };
+        service.login(request).await.unwrap()
+    }
+
+    async fn refresh(service: &dyn AuthService, refresh_token: &str) -> ArcanaResult<AuthResponse> {
+        service.refresh_token(RefreshTokenRequest { refresh_token: refresh_token.to_string() }).await
+    }
+
+    async fn session_of(service: &dyn AuthService, signed_in: &AuthResponse) -> LogoutScope {
+        LogoutScope::Session(service.validate_token(&signed_in.access_token).await.unwrap().session_id)
+    }
+
+    #[tokio::test]
+    async fn logout_ends_the_session_of_the_access_token_only() {
+        let user = create_active_user_with_password("Password123");
+        for (service, _) in both_services(&user) {
+            let (here, elsewhere) = (sign_in(&*service).await, sign_in(&*service).await);
+            // Refreshing stays in the same session, so an access token from
+            // before the refresh still names the right one.
+            let renewed = refresh(&*service, &here.refresh_token).await.unwrap();
+            let scope = session_of(&*service, &here).await;
+            assert_eq!(scope, session_of(&*service, &renewed).await);
+
+            service.logout(user.id, scope).await.unwrap();
+
+            let refused = refresh(&*service, &renewed.refresh_token).await;
+            assert!(matches!(refused, Err(ArcanaError::InvalidToken(_))), "{refused:?}");
+            assert!(refresh(&*service, &elsewhere.refresh_token).await.is_ok());
+        }
+    }
+
+    #[tokio::test]
+    async fn logout_everywhere_ends_every_session() {
+        let user = create_active_user_with_password("Password123");
+        for (service, sessions) in both_services(&user) {
+            let signed_in = [sign_in(&*service).await, sign_in(&*service).await];
+            service.logout(user.id, LogoutScope::AllSessions).await.unwrap();
+            for session in signed_in {
+                assert!(refresh(&*service, &session.refresh_token).await.is_err());
+            }
+            assert!(sessions.hashes().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refresh_token_works_once_and_only_its_hash_is_stored() {
+        let user = create_active_user_with_password("Password123");
+        for (service, sessions) in both_services(&user) {
+            let first = sign_in(&*service).await;
+            assert_eq!(sessions.hashes(), [arcana_security::hash_token(&first.refresh_token)]);
+            let second = refresh(&*service, &first.refresh_token).await.unwrap();
+            assert_ne!(first.refresh_token, second.refresh_token);
+            assert_eq!(sessions.hashes(), [arcana_security::hash_token(&second.refresh_token)]);
+            assert!(refresh(&*service, &first.refresh_token).await.is_err());
+            assert!(refresh(&*service, &second.refresh_token).await.is_ok());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_correctly_signed_refresh_token_that_is_not_in_the_store_is_refused() {
+        let user = create_active_user_with_password("Password123");
+        let issuer = TokenProvider::new(create_test_config()).unwrap();
+        let tokens = issuer.generate_tokens(user.id, &user.username, user.email.as_str(), user.role).unwrap();
+        for (service, _) in both_services(&user) {
+            assert!(matches!(refresh(&*service, &tokens.refresh_token).await, Err(ArcanaError::InvalidToken(_))));
+            // Its access token has no stored session either; logging out has nothing left to end.
+            service.logout(user.id, LogoutScope::Session(None)).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn without_the_session_store_refresh_and_login_fail_and_logout_says_so() {
+        let user = create_active_user_with_password("Password123");
+        for (service, sessions) in both_services(&user) {
+            let signed_in = sign_in(&*service).await;
+            let scope = session_of(&*service, &signed_in).await;
+            sessions.down.store(true, Ordering::SeqCst);
+
+            assert!(matches!(refresh(&*service, &signed_in.refresh_token).await, Err(ArcanaError::Database(_))));
+            let logout = service.logout(user.id, scope).await;
+            assert!(
+                matches!(&logout, Err(ArcanaError::Database(m)) if m.contains("still active") && !m.contains("refused")),
+                "{logout:?}"
+            );
+
+            // Nothing was lost: once the store is back the session goes on.
+            sessions.down.store(false, Ordering::SeqCst);
+            assert!(refresh(&*service, &signed_in.refresh_token).await.is_ok());
+        }
+    }
+
+    #[tokio::test]
+    async fn an_account_that_changes_during_login_gets_no_session() {
+        let user = create_active_user_with_password("Password123");
+        for (service, sessions) in both_services(&user) {
+            sessions.account_changed.store(true, Ordering::SeqCst);
+            let request = LoginRequest {
+                username_or_email: "testuser".to_string(),
+                password: "Password123".to_string(),
+                device_id: None,
+            };
+            assert!(matches!(service.login(request).await, Err(ArcanaError::InvalidCredentials)));
+        }
     }
 }

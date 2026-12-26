@@ -1,7 +1,8 @@
 //! Repository trait definitions.
 
+use crate::dao::TokenRotation;
 use arcana_core::{ArcanaResult, Interface, Page, PageRequest, UserId};
-use arcana_core::{User, UserRole};
+use arcana_core::{OAuthToken, User, UserRole};
 use async_trait::async_trait;
 
 /// User repository trait.
@@ -45,4 +46,27 @@ pub trait UserRepository: Interface + Send + Sync {
 
     /// Counts users by role.
     async fn count_by_role(&self, role: UserRole) -> ArcanaResult<u64>;
+}
+
+/// Sessions behind refresh tokens.
+///
+/// A refresh token is accepted only while its session is open here and holds
+/// the token's hash. A password change, an account that may no longer sign in
+/// and a deleted account end the user's sessions together with the change
+/// itself, in [`UserRepository::update`] and [`UserRepository::delete`].
+#[async_trait]
+pub trait SessionRepository: Interface + Send + Sync {
+    /// Records a new session. `false` means the user's password or status has
+    /// changed since `user` was read; nothing was stored.
+    async fn save(&self, session: &OAuthToken, user: &User) -> ArcanaResult<bool>;
+
+    /// Exchanges the session's token. `false` means the presented token is not
+    /// accepted (any more). Of simultaneous exchanges of one token, one succeeds.
+    async fn rotate(&self, rotation: &TokenRotation) -> ArcanaResult<bool>;
+
+    /// Ends one session of the user. Returns how many were still open.
+    async fn revoke(&self, user_id: UserId, session_id: &str) -> ArcanaResult<u64>;
+
+    /// Ends every session of the user. Returns how many were still open.
+    async fn revoke_all(&self, user_id: UserId) -> ArcanaResult<u64>;
 }

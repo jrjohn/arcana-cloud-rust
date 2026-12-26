@@ -13,7 +13,7 @@ use arcana_core::{Email, User, UserRole, UserStatus};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use shaku::Component;
-use sqlx::FromRow;
+use sqlx::{FromRow, MySqlTransaction};
 use std::sync::Arc;
 use tracing::debug;
 use uuid::Uuid;
@@ -279,6 +279,8 @@ impl UserDao for MySqlUserDaoImpl {
     async fn update(&self, user: &User) -> ArcanaResult<User> {
         debug!("MySQL DAO: update user {}", user.id);
         let id_str = user.id.into_inner().to_string();
+        let mut tx = self.pool.inner().begin().await?;
+        let password_before = lock_user(&mut tx, user.id).await?;
         sqlx::query(
             r"
             UPDATE users
@@ -300,8 +302,13 @@ impl UserDao for MySqlUserDaoImpl {
         .bind(user.last_login_at)
         .bind(user.updated_at)
         .bind(&id_str)
-        .execute(self.pool.inner())
+        .execute(&mut *tx)
         .await?;
+        let password_changed = password_before.is_some_and(|before| before != user.password_hash);
+        if password_changed || !user.status.can_login() {
+            end_sessions(&mut tx, user.id).await?;
+        }
+        tx.commit().await?;
 
         self.find_by_id(user.id)
             .await?
@@ -310,12 +317,15 @@ impl UserDao for MySqlUserDaoImpl {
 
     async fn delete(&self, id: UserId) -> ArcanaResult<bool> {
         debug!("MySQL DAO: soft delete user {}", id);
+        let mut tx = self.pool.inner().begin().await?;
         let result = sqlx::query(
             "UPDATE users SET status = 'deleted', updated_at = NOW() WHERE id = ?",
         )
         .bind(id.into_inner().to_string())
-        .execute(self.pool.inner())
+        .execute(&mut *tx)
         .await?;
+        end_sessions(&mut tx, id).await?;
+        tx.commit().await?;
         Ok(result.rows_affected() > 0)
     }
 
@@ -336,6 +346,27 @@ impl UserDao for MySqlUserDaoImpl {
         .await?;
         Ok(count_to_u64(count))
     }
+}
+
+/// Locks the user's row until the transaction ends and returns the password
+/// hash it holds. `MySqlSessionDaoImpl::save` takes the same lock, so a sign-in
+/// with the old password cannot slip in a session next to the change.
+async fn lock_user(tx: &mut MySqlTransaction<'_>, id: UserId) -> ArcanaResult<Option<String>> {
+    Ok(sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ? FOR UPDATE")
+        .bind(id.to_string())
+        .fetch_optional(&mut **tx)
+        .await?)
+}
+
+/// Ends the user's sessions in the transaction that changes the account, so
+/// that no refresh token outlives the password or the account it was issued for.
+async fn end_sessions(tx: &mut MySqlTransaction<'_>, id: UserId) -> ArcanaResult<()> {
+    sqlx::query("UPDATE oauth_tokens SET revoked = TRUE, revoked_at = ? WHERE user_id = ? AND revoked = FALSE")
+        .bind(Utc::now())
+        .bind(id.to_string())
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
 }
 
 impl std::fmt::Debug for MySqlUserDaoImpl {

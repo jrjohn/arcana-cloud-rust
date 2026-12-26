@@ -5,4 +5,4 @@
 
 pub mod mysql;
 
-pub use mysql::MySqlUserDaoImpl;
+pub use mysql::{MySqlSessionDaoImpl, MySqlUserDaoImpl};

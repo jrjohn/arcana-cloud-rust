@@ -23,6 +23,8 @@ pub struct TokenPair {
     pub refresh_expires_at: i64,
     /// Token type (always "Bearer").
     pub token_type: String,
+    /// The session both tokens belong to.
+    pub session_id: String,
 }
 
 /// Computes `now + secs`, rejecting lifetimes that do not fit in a
@@ -58,6 +60,20 @@ pub trait TokenProviderInterface: Interface + Send + Sync {
         role: UserRole,
     ) -> ArcanaResult<TokenPair>;
 
+    /// Generates the next token pair of an existing session.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::generate_tokens`].
+    fn generate_session_tokens(
+        &self,
+        user_id: UserId,
+        username: &str,
+        email: &str,
+        role: UserRole,
+        session_id: &str,
+    ) -> ArcanaResult<TokenPair>;
+
     /// Validates a token and returns the claims.
     ///
     /// # Errors
@@ -83,7 +99,10 @@ pub trait TokenProviderInterface: Interface + Send + Sync {
     /// [`ArcanaError::InvalidToken`] if the token is valid but is not a refresh token.
     fn validate_refresh_token(&self, token: &str) -> ArcanaResult<Claims>;
 
-    /// Refreshes a token pair using a refresh token.
+    /// Refreshes a token pair using a refresh token, within its session.
+    ///
+    /// Checks the token itself only, not whether its session is still open or
+    /// the token was used before; `AuthService::refresh_token` does.
     ///
     /// # Errors
     ///
@@ -163,7 +182,7 @@ impl TokenProvider {
         &self.validation
     }
 
-    /// Generates a token pair for a user.
+    /// Generates a token pair for a user, starting a new session.
     ///
     /// # Errors
     ///
@@ -178,9 +197,24 @@ impl TokenProvider {
         role: UserRole,
     ) -> ArcanaResult<TokenPair> {
         let session_id = uuid::Uuid::now_v7().to_string();
+        self.generate_session_tokens(user_id, username, email, role, &session_id)
+    }
 
-        let access_token = self.generate_access_token(user_id, username, email, role)?;
-        let refresh_token = self.generate_refresh_token(user_id, username, email, role, &session_id)?;
+    /// Generates the next token pair of the session `session_id`.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::generate_tokens`].
+    pub fn generate_session_tokens(
+        &self,
+        user_id: UserId,
+        username: &str,
+        email: &str,
+        role: UserRole,
+        session_id: &str,
+    ) -> ArcanaResult<TokenPair> {
+        let access_token = self.access_token(user_id, username, email, role, Some(session_id))?;
+        let refresh_token = self.generate_refresh_token(user_id, username, email, role, session_id)?;
 
         let access_expires_at =
             expiry_from_now(self.config.jwt_access_expiration_secs, "access")?.timestamp();
@@ -193,10 +227,11 @@ impl TokenProvider {
             access_expires_at,
             refresh_expires_at,
             token_type: "Bearer".to_string(),
+            session_id: session_id.to_string(),
         })
     }
 
-    /// Generates an access token.
+    /// Generates an access token that belongs to no session.
     ///
     /// # Errors
     ///
@@ -210,9 +245,20 @@ impl TokenProvider {
         email: &str,
         role: UserRole,
     ) -> ArcanaResult<String> {
+        self.access_token(user_id, username, email, role, None)
+    }
+
+    fn access_token(
+        &self,
+        user_id: UserId,
+        username: &str,
+        email: &str,
+        role: UserRole,
+        session_id: Option<&str>,
+    ) -> ArcanaResult<String> {
         let expires_at = expiry_from_now(self.config.jwt_access_expiration_secs, "access")?;
 
-        let claims = Claims::new_access(
+        let mut claims = Claims::new_access(
             user_id,
             username.to_string(),
             email.to_string(),
@@ -221,6 +267,7 @@ impl TokenProvider {
             self.config.jwt_audience.clone(),
             expires_at,
         );
+        claims.session_id = session_id.map(str::to_string);
 
         let token = encode(&Header::default(), &claims, &self.encoding_key)
             .map_err(|e| ArcanaError::Internal(format!("Failed to generate access token: {e}")))?;
@@ -326,7 +373,10 @@ impl TokenProvider {
         Ok(claims)
     }
 
-    /// Refreshes a token pair using a refresh token.
+    /// Refreshes a token pair using a refresh token, within its session.
+    ///
+    /// Checks the token itself only, not whether its session is still open or
+    /// the token was used before; `AuthService::refresh_token` does.
     ///
     /// # Errors
     ///
@@ -340,7 +390,11 @@ impl TokenProvider {
             ArcanaError::InvalidToken("Refresh token missing user ID".to_string())
         })?;
 
-        self.generate_tokens(user_id, &claims.username, &claims.email, claims.role)
+        let session_id = claims
+            .session_id
+            .ok_or_else(|| ArcanaError::InvalidToken("Refresh token missing session ID".to_string()))?;
+
+        self.generate_session_tokens(user_id, &claims.username, &claims.email, claims.role, &session_id)
     }
 
     /// Decodes a token without validation (for inspection).
@@ -378,23 +432,18 @@ impl TokenProviderInterface for TokenProvider {
         email: &str,
         role: UserRole,
     ) -> ArcanaResult<TokenPair> {
-        let session_id = uuid::Uuid::now_v7().to_string();
+        Self::generate_tokens(self, user_id, username, email, role)
+    }
 
-        let access_token = self.generate_access_token(user_id, username, email, role)?;
-        let refresh_token = self.generate_refresh_token(user_id, username, email, role, &session_id)?;
-
-        let access_expires_at =
-            expiry_from_now(self.config.jwt_access_expiration_secs, "access")?.timestamp();
-        let refresh_expires_at =
-            expiry_from_now(self.config.jwt_refresh_expiration_secs, "refresh")?.timestamp();
-
-        Ok(TokenPair {
-            access_token,
-            refresh_token,
-            access_expires_at,
-            refresh_expires_at,
-            token_type: "Bearer".to_string(),
-        })
+    fn generate_session_tokens(
+        &self,
+        user_id: UserId,
+        username: &str,
+        email: &str,
+        role: UserRole,
+        session_id: &str,
+    ) -> ArcanaResult<TokenPair> {
+        Self::generate_session_tokens(self, user_id, username, email, role, session_id)
     }
 
     fn validate_token(&self, token: &str) -> ArcanaResult<Claims> {
@@ -447,7 +496,11 @@ impl TokenProviderInterface for TokenProvider {
             ArcanaError::InvalidToken("Refresh token missing user ID".to_string())
         })?;
 
-        self.generate_tokens(user_id, &claims.username, &claims.email, claims.role)
+        let session_id = claims
+            .session_id
+            .ok_or_else(|| ArcanaError::InvalidToken("Refresh token missing session ID".to_string()))?;
+
+        self.generate_session_tokens(user_id, &claims.username, &claims.email, claims.role, &session_id)
     }
 
     fn decode_without_validation(&self, token: &str) -> ArcanaResult<Claims> {
@@ -659,5 +712,20 @@ mod tests {
         let provider = create_test_provider();
         let debug_str = format!("{:?}", provider);
         assert!(debug_str.contains("TokenProvider"));
+    }
+
+    #[test]
+    fn both_tokens_name_the_session_and_a_refresh_stays_in_it() {
+        let provider = create_test_provider();
+        let first = provider.generate_tokens(UserId::new(), "ann", "ann@example.com", UserRole::User).unwrap();
+        let second = provider.refresh_tokens(&first.refresh_token).unwrap();
+        for pair in [&first, &second] {
+            for token in [&pair.access_token, &pair.refresh_token] {
+                assert_eq!(provider.validate_token(token).unwrap().session_id.as_ref(), Some(&first.session_id));
+            }
+        }
+        assert_ne!(first.refresh_token, second.refresh_token);
+        let other = provider.generate_tokens(UserId::new(), "ann", "ann@example.com", UserRole::User).unwrap();
+        assert_ne!(other.session_id, first.session_id);
     }
 }

@@ -344,10 +344,16 @@ async fn run_repository_layer(config: AppConfig) -> ArcanaResult<()> {
 
     // Resolve repository from module
     let user_repository = RepositoryResolver::user_repository(module.as_ref());
+    let session_repository = module.session_repository();
 
     // Create gRPC server to expose repository
     let grpc_server =
-        arcana_repository::remote::RepositoryGrpcServer::new(&config.server, user_repository, InternalAuth::from_env()?)?;
+        arcana_repository::remote::RepositoryGrpcServer::new(
+            &config.server,
+            user_repository,
+            session_repository,
+            InternalAuth::from_env()?,
+        )?;
 
     info!(
         "Starting Repository gRPC server on {}",
