@@ -7,7 +7,7 @@ use crate::{
 };
 use arcana_core::ErrorResponse;
 use arcana_service::{
-    AuthResponse, AuthUserInfo, LoginRequest, MessageResponse, RefreshTokenRequest, RegisterRequest,
+    AuthResponse, AuthUserInfo, LoginRequest, LogoutScope, MessageResponse, RefreshTokenRequest, RegisterRequest,
 };
 use axum::{extract::State, routing::post, Router};
 use tracing::debug;
@@ -83,11 +83,13 @@ pub async fn login(
 
 /// Refresh access token using refresh token.
 ///
+/// The answer carries a new refresh token; the one that was sent stops working.
+///
 /// # Errors
 ///
 /// Returns an [`AppError`] wrapping `InvalidToken`/`TokenExpired` if the refresh
-/// token is invalid, expired, carries no user ID or names a user that no longer
-/// exists, `Forbidden` if that user is not active, or a database/token error
+/// token is invalid, expired, used before or of a session that has ended, carries
+/// no user ID or names a user that no longer exists, `Forbidden` if that user is not active, or a database/token error
 /// from the auth service.
 #[utoipa::path(
     post,
@@ -96,7 +98,7 @@ pub async fn login(
     request_body = RefreshTokenRequest,
     responses(
         (status = 200, description = "Token refreshed successfully", body = AuthResponse),
-        (status = 401, description = "Invalid or expired refresh token", body = ErrorResponse),
+        (status = 401, description = "Refresh token invalid, expired, already used or logged out", body = ErrorResponse),
         (status = 422, description = "Validation error", body = ErrorResponse)
     )
 )]
@@ -110,7 +112,10 @@ pub async fn refresh_token(
     ok(response)
 }
 
-/// Logout (invalidate tokens).
+/// Logout: ends the session of the access token.
+///
+/// Its refresh token is refused from then on. The access token itself stays
+/// valid until it expires; clients should discard it.
 ///
 /// # Errors
 ///
@@ -138,7 +143,8 @@ pub async fn logout(
         AppError(arcana_core::ArcanaError::Internal("Missing user ID in token".to_string()))
     })?;
 
-    let response = state.auth_service.logout(user_id).await?;
+    let session = LogoutScope::Session(user.0.session_id.clone());
+    let response = state.auth_service.logout(user_id, session).await?;
     ok(response)
 }
 

@@ -30,7 +30,7 @@ mod tests {
     use arcana_security::{Claims, TokenProvider, TokenProviderInterface};
     use arcana_service::{
         AuthResponse, AuthService, AuthUserInfo, ChangePasswordRequest, CreateUserRequest,
-        LoginRequest, MessageResponse, RefreshTokenRequest, RegisterRequest, UpdateUserRequest,
+        LoginRequest, LogoutScope, MessageResponse, RefreshTokenRequest, RegisterRequest, UpdateUserRequest,
         UpdateUserRoleRequest, UpdateUserStatusRequest, UserListResponse, UserResponse, UserService,
     };
     use async_trait::async_trait;
@@ -394,7 +394,8 @@ mod tests {
             self.token_provider.validate_access_token(token)
         }
 
-        async fn logout(&self, _user_id: UserId) -> ArcanaResult<MessageResponse> {
+        async fn logout(&self, _user_id: UserId, scope: LogoutScope) -> ArcanaResult<MessageResponse> {
+            assert!(matches!(scope, LogoutScope::Session(Some(_))), "names the session of the access token: {scope:?}");
             Ok(MessageResponse::new("Successfully logged out"))
         }
 

@@ -1,8 +1,8 @@
 //! Authentication gRPC service implementation.
 
-use crate::mappers::{auth_to_proto, claims_to_proto, login_from_proto, register_from_proto, to_status};
+use crate::mappers::{auth_to_proto, claims_to_proto, login_from_proto, parse_user_id, register_from_proto, to_status};
 use arcana_proto::{auth, common};
-use arcana_service::dto::RefreshTokenRequest;
+use arcana_service::dto::{LogoutScope, RefreshTokenRequest};
 use arcana_service::AuthService;
 use std::sync::Arc;
 use tonic::{Request, Response, Status};
@@ -94,11 +94,18 @@ impl auth::auth_service_server::AuthService for AuthGrpcService {
         &self,
         request: Request<auth::LogoutRequest>,
     ) -> Result<Response<common::Empty>, Status> {
-        let _req = request.into_inner();
-        debug!("gRPC Logout");
+        let req = request.into_inner();
+        debug!("gRPC Logout: {}", req.user_id);
 
-        // For logout without user_id in request, we'd typically get it from the auth context
-        // For now, just return success
+        // Only other tiers reach this service; they name the user they authenticated.
+        let user_id = parse_user_id(&req.user_id)?;
+        let scope = if req.all_sessions {
+            LogoutScope::AllSessions
+        } else {
+            LogoutScope::Session(req.session_id)
+        };
+        self.auth_service.logout(user_id, scope).await.map_err(to_status)?;
+
         Ok(Response::new(common::Empty {}))
     }
 

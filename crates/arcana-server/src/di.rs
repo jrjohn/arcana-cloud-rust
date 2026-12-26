@@ -10,10 +10,11 @@ use arcana_config::{DatabaseConfig, PluginConfig, RedisConfig, ResilienceConfig,
 use arcana_plugin_runtime::{PluginManager, PluginRuntime, PluginRuntimeImpl, PluginRuntimeImplParameters};
 use arcana_resilience::{ResilienceExecutor, ResilienceSettings};
 use arcana_core::{module, ArcanaResult, HasComponent};
-use arcana_repository::remote::{RemoteUserRepository, REMOTE_REPOSITORY_SERVICE};
+use arcana_repository::remote::{RemoteSessionRepository, RemoteUserRepository, REMOTE_REPOSITORY_SERVICE};
 use arcana_repository::{
     DatabasePool, DatabasePoolInterface,
-    MySqlUserDaoImpl,
+    MySqlSessionDaoImpl, MySqlUserDaoImpl,
+    SessionRepository, SessionRepositoryImpl,
     UserRepository, UserRepositoryImpl,
 };
 use arcana_security::{PasswordHasher, PasswordHasherInterface, TokenProvider, TokenProviderInterface};
@@ -35,9 +36,9 @@ use std::sync::Arc;
 )]
 mod shaku_modules {
     use super::{
-        module, AuthServiceComponent, DatabasePool, MySqlUserDaoImpl, PasswordHasher,
-        PluginRuntimeImpl, PluginServiceImpl,
-        RedisCacheService, RemoteUserRepository, SecurityConfig, TokenProvider,
+        module, AuthServiceComponent, DatabasePool, MySqlSessionDaoImpl, MySqlUserDaoImpl,
+        PasswordHasher, PluginRuntimeImpl, PluginServiceImpl, RedisCacheService,
+        RemoteSessionRepository, RemoteUserRepository, SecurityConfig, SessionRepositoryImpl, TokenProvider,
         UserRepositoryImpl, UserServiceComponent,
     };
 
@@ -59,6 +60,8 @@ mod shaku_modules {
                 SecurityConfig,
                 MySqlUserDaoImpl,      // DAO layer (implements UserDao)
                 UserRepositoryImpl,    // Repository layer (implements UserRepository, injects UserDao)
+                MySqlSessionDaoImpl,
+                SessionRepositoryImpl, // Sessions behind refresh tokens
                 RedisCacheService,
                 UserServiceComponent,
                 AuthServiceComponent,
@@ -80,6 +83,7 @@ mod shaku_modules {
                 TokenProvider,
                 SecurityConfig,
                 RemoteUserRepository,
+                RemoteSessionRepository,
                 RedisCacheService,
                 UserServiceComponent,
                 AuthServiceComponent,
@@ -97,6 +101,8 @@ mod shaku_modules {
                 DatabasePool,
                 MySqlUserDaoImpl,   // DAO layer
                 UserRepositoryImpl, // Repository layer
+                MySqlSessionDaoImpl,
+                SessionRepositoryImpl,
             ],
             providers = [],
         }
@@ -214,6 +220,7 @@ pub async fn build_distributed_service_module(
     // refuses to start without `GRPC_SHARED_SECRET`.
     let internal_auth = arcana_grpc::proto::internal_auth::InternalAuth::from_env()?;
     let remote_repo = RemoteUserRepository::connect(repository_url, &internal_auth).await?;
+    let remote_sessions = RemoteSessionRepository::connect(repository_url, &internal_auth).await?;
 
     // Every call to the repository tier goes through circuit breaker + retry + timeout.
     let resilience =
@@ -265,6 +272,12 @@ pub async fn build_distributed_service_module(
         .with_component_parameters::<RemoteUserRepository>(
             arcana_repository::remote::RemoteUserRepositoryParameters {
                 client: remote_repo.client().clone(),
+                resilience: resilience.clone(),
+            },
+        )
+        .with_component_parameters::<RemoteSessionRepository>(
+            arcana_repository::remote::RemoteSessionRepositoryParameters {
+                client: remote_sessions.client().clone(),
                 resilience,
             },
         )
@@ -387,10 +400,17 @@ impl DatabaseResolver for RepositoryModule {
 pub trait RepositoryResolver {
     /// Resolves the user repository from the module.
     fn user_repository(&self) -> Arc<dyn UserRepository>;
+
+    /// Resolves the session repository from the module.
+    fn session_repository(&self) -> Arc<dyn SessionRepository>;
 }
 
 impl RepositoryResolver for MonolithicModule {
     fn user_repository(&self) -> Arc<dyn UserRepository> {
+        self.resolve()
+    }
+
+    fn session_repository(&self) -> Arc<dyn SessionRepository> {
         self.resolve()
     }
 }
@@ -399,10 +419,18 @@ impl RepositoryResolver for DistributedServiceModule {
     fn user_repository(&self) -> Arc<dyn UserRepository> {
         self.resolve()
     }
+
+    fn session_repository(&self) -> Arc<dyn SessionRepository> {
+        self.resolve()
+    }
 }
 
 impl RepositoryResolver for RepositoryModule {
     fn user_repository(&self) -> Arc<dyn UserRepository> {
+        self.resolve()
+    }
+
+    fn session_repository(&self) -> Arc<dyn SessionRepository> {
         self.resolve()
     }
 }
