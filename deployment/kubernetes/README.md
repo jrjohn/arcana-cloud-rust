@@ -182,6 +182,9 @@ kubectl get configmap arcana-config -n arcana -o yaml
 kubectl get secret arcana-secrets -n arcana -o yaml
 ```
 
+`base/secrets.yaml` ships `ARCANA_SECURITY__JWT_SECRET` and `GRPC_SHARED_SECRET` empty; set both
+(`openssl rand -hex 32`) before you deploy, or the pods refuse to start.
+
 ### Update Configuration
 
 ```bash

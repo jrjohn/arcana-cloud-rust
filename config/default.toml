@@ -34,7 +34,7 @@ pool_size = 10
 enabled = true
 
 [security]
-# No default: set ARCANA_SECURITY__JWT_SECRET (>= 32 chars). Startup fails when it is missing.
+# No default: set ARCANA_SECURITY__JWT_SECRET (>= 32 chars). Startup fails when it is missing or an example value.
 jwt_secret = ""
 jwt_access_expiration_secs = 3600       # 1 hour
 jwt_refresh_expiration_secs = 604800    # 7 days

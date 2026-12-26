@@ -196,9 +196,6 @@ impl ConfigLoader {
 
         // Production-specific warnings (non-fatal)
         if config.app.environment == "production" {
-            if config.security.jwt_secret.starts_with("change-me") {
-                warn!("Using default JWT secret in production! This is a security risk.");
-            }
             if !config.security.grpc_tls_enabled {
                 warn!("gRPC TLS is disabled in production. Consider enabling it for security.");
             }
@@ -428,6 +425,104 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
         assert!(missing.is_none());
+    }
+
+    /// Loads the shipped files with the given variables and returns the JWT secret or the error.
+    fn load_jwt_secret(tag: &str, variables: &[(&str, &str)]) -> Result<String, String> {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = scratch_config_dir(tag);
+        // Only the shipped files: without the local override of the other tests
+        std::fs::remove_file(format!("{dir}/local.toml")).unwrap();
+        let shipped = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../config/production.toml");
+        std::fs::copy(&shipped, format!("{dir}/production.toml")).unwrap();
+
+        for (name, value) in variables {
+            std::env::set_var(name, value);
+        }
+        let result = ConfigLoader::new(&dir)
+            .map(|loader| futures_lite_block_on(loader.get()).security.jwt_secret)
+            .map_err(|e| e.to_string());
+        for (name, _) in variables {
+            std::env::remove_var(name);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        result
+    }
+
+    const PRODUCTION: (&str, &str) = ("ARCANA_ENVIRONMENT", "production");
+    const NO_TLS: (&str, &str) = ("ARCANA_SECURITY__GRPC_TLS_ENABLED", "false");
+
+    #[test]
+    fn test_shipped_config_needs_a_jwt_secret() {
+        for variables in [vec![], vec![PRODUCTION, NO_TLS]] {
+            let error = load_jwt_secret("no-secret", &variables).unwrap_err();
+            assert!(error.contains("JWT secret is required"), "{error}");
+        }
+    }
+
+    #[test]
+    fn test_shipped_config_refuses_example_jwt_secrets() {
+        for value in [
+            "change-me-in-production-use-strong-random-key",
+            "your-super-secret-jwt-key-change-in-production",
+        ] {
+            let secret = ("ARCANA_SECURITY__JWT_SECRET", value);
+            for variables in [vec![secret], vec![secret, PRODUCTION, NO_TLS]] {
+                let error = load_jwt_secret("example-secret", &variables).unwrap_err();
+                assert!(error.contains("JWT secret is an example value"), "{error}");
+                assert!(!error.contains(value));
+            }
+        }
+    }
+
+    #[test]
+    fn test_only_the_documented_variable_sets_the_jwt_secret() {
+        let value = "unit-test-signing-value-0123456789";
+        let documented = load_jwt_secret("documented", &[("ARCANA_SECURITY__JWT_SECRET", value)]);
+        assert_eq!(documented.as_deref(), Ok(value));
+
+        // Other spellings are not read, so they cannot look configured: start-up fails.
+        for name in ["ARCANA__SECURITY__JWT_SECRET", "ARCANA_SECURITY_JWT_SECRET", "JWT_SECRET"] {
+            let error = load_jwt_secret("other-spelling", &[(name, value)]).unwrap_err();
+            assert!(error.contains("JWT secret is required"), "{name}: {error}");
+        }
+    }
+
+    /// Lines of a deployment file that set `key`, without comments.
+    fn settings_of(file: &str, key: &str) -> Vec<String> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deployment").join(file);
+        std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("reading {}: {e}", path.display()))
+            .lines()
+            .map(|line| line.trim().trim_start_matches("- ").to_string())
+            .filter_map(|line| line.strip_prefix(key).map(ToString::to_string))
+            .collect()
+    }
+
+    #[test]
+    fn test_compose_files_pass_a_required_jwt_secret_to_the_server() {
+        for (file, variable, count) in [
+            ("monolithic/docker-compose.yml", "${JWT_SECRET:?", 1),
+            ("layered/docker-compose.yml", "${JWT_SECRET:?", 2),
+            ("layered/docker-compose-ci-grpc.yml", "${CI_JWT_SECRET:?", 3),
+        ] {
+            let settings = settings_of(file, "ARCANA_SECURITY__JWT_SECRET");
+            assert_eq!(settings.len(), count, "{file}");
+            for setting in settings {
+                let value = setting.trim_start_matches([':', '=', ' ', '"']);
+                assert!(value.starts_with(variable), "{file}: {value}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_example_files_hold_no_jwt_secret() {
+        assert_eq!(settings_of("layered/.env.example", "JWT_SECRET="), vec![String::new()]);
+        assert_eq!(
+            settings_of("kubernetes/base/secrets.yaml", "ARCANA_SECURITY__JWT_SECRET:"),
+            vec![" \"\"".to_string()]
+        );
     }
 
     /// Minimal blocking executor so these tests need no async runtime.

@@ -882,7 +882,9 @@ ARCANA_DATABASE__URL=mysql://user:pass@host:3306/arcana
 ARCANA_DATABASE__MAX_CONNECTIONS=20
 
 # Security
-ARCANA_SECURITY__JWT_SECRET=your-256-bit-secret
+# Required, no default: >= 32 characters, e.g. openssl rand -hex 32. The API, service and
+# repository roles do not start when it is missing, shorter or an example value.
+ARCANA_SECURITY__JWT_SECRET=
 ARCANA_SECURITY__JWT_ACCESS_EXPIRATION_SECS=3600
 
 # Server
