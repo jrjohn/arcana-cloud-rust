@@ -15,6 +15,7 @@
 //!     mod.rs                 ← pub use declarations
 //!     user_service_impl.rs   ← UserServiceComponent
 //!     auth_service_impl.rs   ← AuthServiceImpl + AuthServiceComponent
+//!     session_impl.rs        ← opens, renews and ends sessions
 //!     job_service_impl.rs    ← JobServiceImpl
 //!     plugin_service_impl.rs ← PluginServiceImpl
 //! ```

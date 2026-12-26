@@ -667,9 +667,37 @@ curl -X POST http://localhost:8080/api/v1/auth/register \
 |--------|----------|-------------|
 | POST | `/api/v1/auth/register` | Register new user |
 | POST | `/api/v1/auth/login` | Login, returns JWT tokens |
-| POST | `/api/v1/auth/refresh` | Refresh access token |
-| POST | `/api/v1/auth/logout` | Invalidate refresh token |
+| POST | `/api/v1/auth/refresh` | Exchange the refresh token for a new token pair; each refresh token works once |
+| POST | `/api/v1/auth/logout` | End this session: its refresh token is refused from then on |
 | GET | `/api/v1/auth/me` | Get current user profile |
+
+#### Sessions
+
+Every sign-in opens a session. The database keeps one row per session, in
+`oauth_tokens`, with the SHA-256 hash of the refresh token it accepts now, never
+the token itself. This holds for REST and gRPC in every deployment mode.
+
+- **Logging out** ends the session of the access token that is sent; other
+  devices stay signed in. Over gRPC another tier calls `AuthService.Logout` with
+  the `user_id` and `session_id` to end, or with `all_sessions` to end every
+  session of that user. REST has no "log out everywhere".
+- **The access token is not revoked.** It is checked by signature only and stays
+  valid until it expires (`security.jwt_access_expiration_secs`, 1 hour by
+  default). Clients should discard it; lower the setting for a shorter window.
+- **Refreshing** returns a new refresh token and the old one stops working. If a
+  client sends the same token several times at once, one request succeeds and the
+  others get `401`: use the token of the one that succeeded. A replaced token
+  that is used again more than 30 seconds later ends the session.
+- **A password change, and an account that is suspended, locked or deleted**, end
+  every session of the user in the same transaction. Reactivating the account
+  does not bring them back.
+- **If the database cannot be reached**, refreshing fails and no tokens are
+  issued; logging out answers with an error that says the session is still active.
+- **Upgrading from a version without stored sessions:** refresh tokens issued
+  before the upgrade are refused, so everybody signs in once more when their
+  access token expires. In a layered deployment, upgrade the repository tier
+  first, then the service tier, then the controller tier. No schema change is
+  needed.
 
 ### User Management
 

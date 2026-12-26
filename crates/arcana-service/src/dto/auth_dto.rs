@@ -45,6 +45,16 @@ pub struct RefreshTokenRequest {
     pub refresh_token: String,
 }
 
+/// Which sessions a logout ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LogoutScope {
+    /// The session of the caller's access token. `None` for an access token
+    /// that was issued before sessions were stored; there is nothing to end.
+    Session(Option<String>),
+    /// Every session of the user.
+    AllSessions,
+}
+
 /// Authentication response.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct AuthResponse {

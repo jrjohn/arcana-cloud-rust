@@ -5,7 +5,7 @@ use arcana_proto::auth;
 use arcana_core::{ArcanaError, ArcanaResult, UserId};
 use arcana_security::Claims;
 use arcana_service::dto::{
-    AuthResponse, AuthUserInfo, LoginRequest, MessageResponse, RefreshTokenRequest, RegisterRequest,
+    AuthResponse, AuthUserInfo, LoginRequest, LogoutScope, MessageResponse, RefreshTokenRequest, RegisterRequest,
 };
 use arcana_service::AuthService;
 use async_trait::async_trait;
@@ -107,10 +107,14 @@ impl AuthService for RemoteAuthServiceClient {
         claims_from_proto(response.into_inner())
     }
 
-    async fn logout(&self, user_id: UserId) -> ArcanaResult<MessageResponse> {
+    async fn logout(&self, user_id: UserId, scope: LogoutScope) -> ArcanaResult<MessageResponse> {
         debug!("Remote Logout: {}", user_id);
 
-        let proto_request = auth::LogoutRequest { all_sessions: false };
+        let (all_sessions, session_id) = match scope {
+            LogoutScope::AllSessions => (true, None),
+            LogoutScope::Session(session_id) => (false, session_id),
+        };
+        let proto_request = auth::LogoutRequest { all_sessions, user_id: user_id.to_string(), session_id };
 
         self.client
             .clone()

@@ -52,7 +52,10 @@ http-body-util = "0.1"
 ed25519-dalek.workspace = true
 hex.workspace = true
 redis.workspace = true
+sqlx.workspace = true
+uuid.workspace = true
 tempfile = "3"
+futures.workspace = true
 testcontainers.workspace = true
 wat.workspace = true
 

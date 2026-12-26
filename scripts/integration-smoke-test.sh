@@ -14,7 +14,7 @@ PASSWORD="CiPassword1!"
 echo "=== Integration Smoke Test [${LABEL}] → ${BASE_URL} ==="
 
 # ── 1. Health check ──────────────────────────────────────────
-echo "▶ [1/4] Health check ..."
+echo "▶ [1/5] Health check ..."
 DEADLINE=$(($(date +%s) + TIMEOUT))
 while true; do
   if curl -sf "${BASE_URL}/health" > /dev/null 2>&1; then
@@ -27,7 +27,7 @@ done
 
 # ── 2. Register ──────────────────────────────────────────────
 echo ""
-echo "▶ [2/4] Register (POST /api/v1/auth/register) ..."
+echo "▶ [2/5] Register (POST /api/v1/auth/register) ..."
 REG_HTTP_CODE=$(curl -s -o /tmp/smoke-reg-${LABEL}.json -w "%{http_code}" \
     -X POST "${BASE_URL}/api/v1/auth/register" \
     -H "Content-Type: application/json" \
@@ -44,7 +44,7 @@ echo "  ✓ Register OK — HTTP ${REG_HTTP_CODE}"
 
 # ── 3. Login ─────────────────────────────────────────────────
 echo ""
-echo "▶ [3/4] Login (POST /api/v1/auth/login) ..."
+echo "▶ [3/5] Login (POST /api/v1/auth/login) ..."
 LOGIN_HTTP_CODE=$(curl -s -o /tmp/smoke-login-${LABEL}.json -w "%{http_code}" \
     -X POST "${BASE_URL}/api/v1/auth/login" \
     -H "Content-Type: application/json" \
@@ -68,7 +68,7 @@ echo "  ✓ Login OK — token=${TOKEN:0:20}... user_id=${USER_ID}"
 
 # ── 4. Authenticated call (GET /api/v1/users/{id}) ───────────
 echo ""
-echo "▶ [4/4] Authenticated call (GET /api/v1/users/${USER_ID}) ..."
+echo "▶ [4/5] Authenticated call (GET /api/v1/users/${USER_ID}) ..."
 ME_HTTP_CODE=$(curl -s -o /tmp/smoke-me-${LABEL}.json -w "%{http_code}" \
     "${BASE_URL}/api/v1/users/${USER_ID}" \
     -H "Authorization: Bearer ${TOKEN}" \
@@ -83,5 +83,24 @@ fi
 ME_USER=$(node -e "const d=require('fs').readFileSync('/tmp/smoke-me-${LABEL}.json','utf8');const j=JSON.parse(d);console.log((j.data||{}).username||'?')" 2>/dev/null || echo "?")
 echo "  ✓ Auth call OK — user: ${ME_USER}"
 
+# ── 5. Logout ends the session ───────────────────────────────
 echo ""
-echo "=== ✅ All 4 smoke tests PASSED [${LABEL}] ==="
+echo "▶ [5/5] Refresh, log out, refresh again ..."
+field() { node -e "const j=JSON.parse(require('fs').readFileSync('$1','utf8'));console.log((j.data||{})['$2']||'')" 2>/dev/null || echo ""; }
+refresh_with() {
+  curl -s -o "/tmp/smoke-refresh-${LABEL}.json" -w "%{http_code}" -X POST "${BASE_URL}/api/v1/auth/refresh" \
+    -H "Content-Type: application/json" -d "{\"refresh_token\":\"$1\"}" 2>/dev/null || echo "000"
+}
+CODE=$(refresh_with "$(field "/tmp/smoke-login-${LABEL}.json" refresh_token)")
+[ "${CODE}" = "200" ] || { echo "  ✗ Refresh failed — HTTP ${CODE}"; exit 1; }
+ACCESS=$(field "/tmp/smoke-refresh-${LABEL}.json" access_token)
+REFRESH=$(field "/tmp/smoke-refresh-${LABEL}.json" refresh_token)
+CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST "${BASE_URL}/api/v1/auth/logout" \
+    -H "Authorization: Bearer ${ACCESS}" 2>/dev/null || echo "000")
+[ "${CODE}" = "200" ] || { echo "  ✗ Logout failed — HTTP ${CODE}"; exit 1; }
+CODE=$(refresh_with "${REFRESH}")
+[ "${CODE}" = "401" ] || { echo "  ✗ Refresh token still accepted after logout — HTTP ${CODE}"; exit 1; }
+echo "  ✓ Refresh token refused after logout"
+
+echo ""
+echo "=== ✅ All 5 smoke tests PASSED [${LABEL}] ==="

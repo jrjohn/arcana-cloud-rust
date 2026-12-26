@@ -30,15 +30,28 @@ fn mysql_image() -> GenericImage {
 ///
 /// Manages a MySQL testcontainer lifecycle and provides a database pool.
 pub struct TestDatabase {
-    _container: ContainerAsync<GenericImage>,
+    _container: Option<ContainerAsync<GenericImage>>,
     pool: Arc<DatabasePool>,
 }
 
 impl TestDatabase {
-    /// Creates a new test database with a fresh MySQL container.
+    /// Creates a new, empty test database and runs the migrations.
     ///
-    /// Runs migrations automatically after container startup.
+    /// On the server named by `ARCANA_TEST_MYSQL_URL`
+    /// (`mysql://root:password@host:port`) or, without it, on a new container.
     pub async fn new() -> Self {
+        if let Ok(server) = std::env::var("ARCANA_TEST_MYSQL_URL") {
+            let name = format!("arcana_test_{}", uuid::Uuid::new_v4().simple());
+            let admin = sqlx::MySqlPool::connect(&server).await.expect("Failed to connect to MySQL");
+            // The name is generated above, never input.
+            sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
+                .execute(&admin)
+                .await
+                .expect("Failed to create the test database");
+            admin.close().await;
+            return Self::migrated(format!("{}/{name}", server.trim_end_matches('/')), None).await;
+        }
+
         // Start MySQL container
         let container = mysql_image()
             .with_env_var("MYSQL_ROOT_PASSWORD", "testpass")
@@ -61,6 +74,11 @@ impl TestDatabase {
             port
         );
 
+        Self::migrated(database_url, Some(container)).await
+    }
+
+    /// Connects to `database_url` and runs the migrations.
+    async fn migrated(database_url: String, container: Option<ContainerAsync<GenericImage>>) -> Self {
         // Create database config
         let config = DatabaseConfig {
             url: database_url,
