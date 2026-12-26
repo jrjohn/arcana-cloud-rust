@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.1](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.7.0...v1.7.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **security:** refuse example signing secrets at start-up ([#371](https://github.com/jrjohn/arcana-cloud-rust/issues/371)) ([7148ad4](https://github.com/jrjohn/arcana-cloud-rust/commit/7148ad4a0d32835adb1af345b6dfdd2c008c22c6))
+
 ## [1.7.0](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.6.5...v1.7.0) (2026-12-25)
 
 
