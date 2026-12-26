@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.7.0](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.6.5...v1.7.0) (2026-12-25)
+
+
+### Features
+
+* run WASM plugins in the server and test the Redis job backend ([#368](https://github.com/jrjohn/arcana-cloud-rust/issues/368)) ([b55187a](https://github.com/jrjohn/arcana-cloud-rust/commit/b55187a3ff8c94951e56928096fffd69ecc21065))
+
+
+### Bug Fixes
+
+* **deps:** update rust to v1.101.0 ([#369](https://github.com/jrjohn/arcana-cloud-rust/issues/369)) ([12db9ed](https://github.com/jrjohn/arcana-cloud-rust/commit/12db9ed4cad8e6f2c3907edf183cf412124b617a))
+
 ## [1.6.5](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.6.4...v1.6.5) (2026-12-24)
 
 
