@@ -525,6 +525,19 @@ mod tests {
         );
     }
 
+    /// ingress-nginx allows credentials by default, so leaving the annotation out is not enough.
+    #[test]
+    fn test_ingress_allows_no_credentials_from_any_origin() {
+        let annotation = |name: &str| {
+            settings_of(
+                "kubernetes/base/ingress.yaml",
+                &format!("nginx.ingress.kubernetes.io/{name}:"),
+            )
+        };
+        assert_eq!(annotation("cors-allow-origin"), vec![" \"*\"".to_string()]);
+        assert_eq!(annotation("cors-allow-credentials"), vec![" \"false\"".to_string()]);
+    }
+
     /// Minimal blocking executor so these tests need no async runtime.
     fn futures_lite_block_on<F: std::future::Future>(future: F) -> F::Output {
         tokio::runtime::Builder::new_current_thread()
