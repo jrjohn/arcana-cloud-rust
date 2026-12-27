@@ -110,7 +110,7 @@ Run these, in this order, and paste the last line of each into your summary:
 
 ```bash
 tools/arch-check.sh                                       # pinned image, --framework rust, --threshold 90 as CI (§4); must print "arch-check: PASS"
-cargo test --workspace --lib --bins --no-fail-fast        # what the CI test lane runs
+cargo test --workspace --lib --bins --tests --no-fail-fast # what the CI test lane runs; needs Docker, or ARCANA_TEST_REDIS_URL and ARCANA_TEST_MYSQL_URL
 cargo clippy --workspace --lib --bins -- -D warnings      # the CI clippy gate (pedantic via [workspace.lints])
 ```
 
