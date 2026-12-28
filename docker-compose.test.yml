@@ -28,6 +28,16 @@ services:
     environment:
       ARCANA_TEST_REDIS_URL: redis://redis:6379
       ARCANA_TEST_MYSQL_URL: mysql://root:testpass@mysql:3306
+      # With full debug info each test binary's linker took about 2 GB. Same settings as the
+      # coverage lane (Dockerfile.coverage), and two jobs at a time.
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_BUILD_JOBS: "2"
+    # The CI host also runs other services: above the limit this container fails, not the
+    # host. memswap_limit with the same value means no swap.
+    mem_limit: 6g
+    memswap_limit: 6g
     command:
       - sh
       - -c
@@ -57,6 +67,8 @@ services:
   redis:
     image: redis:8-alpine
     command: ["redis-server", "--save", "", "--appendonly", "no"]
+    mem_limit: 256m
+    memswap_limit: 256m
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 2s
@@ -71,6 +83,9 @@ services:
       MYSQL_ROOT_PASSWORD: testpass
     tmpfs:
       - /var/lib/mysql
+    # The data directory above is in memory and counts too.
+    mem_limit: 1536m
+    memswap_limit: 1536m
     healthcheck:
       # Over TCP: the server that initialises the data directory listens on the socket only.
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-ptestpass"]
@@ -84,6 +99,8 @@ services:
       context: .
       dockerfile: Dockerfile.coverage
     working_dir: /app
+    mem_limit: 6g
+    memswap_limit: 6g
     volumes:
       - ./coverage:/output
     # Use --lib to skip database integration tests that require a live DB
