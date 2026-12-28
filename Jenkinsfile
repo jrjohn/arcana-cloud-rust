@@ -163,7 +163,8 @@ pipeline {
                     # fails under set -e (failed coverage runs left 20 GB volumes and filled /data, 2026-11-17).
                     trap 'docker rm -fv "$COV" >/dev/null 2>&1 || true' EXIT
                     docker rm -fv "$COV" 2>/dev/null || true
-                    docker create --name "$COV" -v /app -w /app \
+                    # Same limit as docker-compose.coverage.yml: above it this container fails, not the host.
+                    docker create --name "$COV" --memory 6g --memory-swap 6g -v /app -w /app \
                         "${COVERAGE_IMAGE_TAG}:build-${BUILD_NUMBER}" \
                         sh scripts/run-coverage.sh
                     tar --exclude=./.git --exclude=./target --exclude=./coverage \

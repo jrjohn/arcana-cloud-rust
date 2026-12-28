@@ -5,6 +5,8 @@ services:
       dockerfile: Dockerfile.coverage
     image: ${CI_COVERAGE_IMAGE:-localhost:5000/arcana/rust-coverage:latest}
     working_dir: /app
+    mem_limit: 6g
+    memswap_limit: 6g
     volumes:
       # Mount source code
       - .:/app
