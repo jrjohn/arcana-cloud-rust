@@ -26,7 +26,9 @@ pipeline {
         // lock MUST stay BEFORE timeout: options nest in declaration order, so the timeout
         // starts only after the lock is acquired and lock-wait never counts toward it.
         lock('ci-heavy-build')
-        timeout(time: 180, unit: 'MINUTES')
+        // Only a backstop for what the limit of the stage "Build" does not cover: the wait for an
+        // executor (this build holds the lock meanwhile), the checkout and `post`.
+        timeout(time: 12, unit: 'HOURS')
         buildDiscarder(logRotator(numToKeepStr: '20', artifactNumToKeepStr: '1'))
         // PR builds: a newer push aborts the older build (frees executors + locks; Renovate PRs stacked 5 builds 2026-12-09).
         // main / release branches: abortPrevious=false -> queue, never cut a release/sign/push midway.
@@ -46,6 +48,12 @@ pipeline {
       stage("Rust CI") {
         // Single executor for the whole build, allocated inside the lock (top-level agent none).
         agent any
+        stages {
+        // The time limit is on this inner stage because a stage applies its options before it gets its
+        // agent: next to `agent`, or in the options at the top, it also counts the wait for a free
+        // executor. On 2026-12-28 a build spent two of its three hours waiting like that.
+        stage("Build") {
+        options { timeout(time: 180, unit: 'MINUTES') }
         stages {
         stage("Checkout") {
             steps {
@@ -561,6 +569,8 @@ pipeline {
                     sh "bash /data/projects/_scripts/arch-qube-metrics.sh \$(pwd) arcana-cloud-rust || true"
                 }
             }
+        }
+        }
         }
         }
       // post runs on the stage's executor (its sh steps need a node; top-level has none)
