@@ -117,6 +117,8 @@ pipeline {
                     # Remove the container AND its /app volume on any exit, even when a step above
                     # fails under set -e (failed coverage runs left 20 GB volumes and filled /data, 2026-11-17).
                     trap 'docker rm -fv "$T" >/dev/null 2>&1 || true' EXIT
+                    # sh skips the EXIT trap when Jenkins stops the step (abort, timeout): make TERM a normal exit
+                    trap 'exit 143' TERM INT HUP
                     docker rm -fv "$T" 2>/dev/null || true
                     docker compose -f docker-compose.test.yml build test
                     set +e
@@ -162,6 +164,7 @@ pipeline {
                     # Remove the container AND its /app volume on any exit, even when a step above
                     # fails under set -e (failed coverage runs left 20 GB volumes and filled /data, 2026-11-17).
                     trap 'docker rm -fv "$COV" >/dev/null 2>&1 || true' EXIT
+                    trap 'exit 143' TERM INT HUP
                     docker rm -fv "$COV" 2>/dev/null || true
                     # Same limit as docker-compose.coverage.yml: above it this container fails, not the host.
                     docker create --name "$COV" --memory 6g --memory-swap 6g -v /app -w /app \
@@ -247,6 +250,7 @@ pipeline {
                         SFX=$(printf '%s' "${BRANCH_NAME}-${BUILD_NUMBER}" | tr -c 'A-Za-z0-9_.-' '-')
                         ZAP="arcana-dast-zap-$SFX"; SQ="arcana-dast-sq-$SFX"
                         trap 'docker rm -fv "$ZAP" "$SQ" >/dev/null 2>&1 || true' EXIT
+                        trap 'exit 143' TERM INT HUP
                         docker rm -fv "$ZAP" "$SQ" >/dev/null 2>&1 || true
                         NET=arcana-ci-rust-net
                         TARGET=http://arcana-ci-rust-controller:8080
@@ -384,6 +388,7 @@ pipeline {
                     def sqRc = sh(returnStatus: true, script: """
                         SQ="arcana-safe-qube-\$(printf '%s' "\${BRANCH_NAME}-\${BUILD_NUMBER}" | tr -c 'A-Za-z0-9_.-' '-')"
                         trap 'docker rm -fv "\$SQ" >/dev/null 2>&1 || true' EXIT
+                        trap 'exit 143' TERM INT HUP
                         docker rm -fv "\$SQ" 2>/dev/null || true
                         # Pinned in tools/safe-qube.version; NO :latest fallback (an unpinned image would
                         # change the verdict without a commit here).
@@ -441,6 +446,7 @@ pipeline {
                     # Remove the container AND its /app volume on any exit, even when a step above
                     # fails under set -e (failed coverage runs left 20 GB volumes and filled /data, 2026-11-17).
                     trap 'docker rm -fv "$AQ" >/dev/null 2>&1 || true' EXIT
+                    trap 'exit 143' TERM INT HUP
                     docker rm -fv "$AQ" 2>/dev/null || true
                     # Version pinned in tools/arch-qube.version (shared with tools/arch-check.sh).
                     # ghcr.io first (public, multi-arch), then arcana.boo. NO :latest fallback:
@@ -519,7 +525,8 @@ pipeline {
                                 echo "signing $REF"
                                 # cosign image is distroless (no shell) and this DinD agent has no
                                 # workspace bind mounts: ship the key in as a tar via docker cp.
-                                KD=$(mktemp -d); trap 'rm -rf "$KD"' EXIT
+                                KD=$(mktemp -d); C=; trap 'rm -rf "$KD"; [ -z "$C" ] || docker rm -fv "$C" >/dev/null 2>&1 || true' EXIT
+                                trap 'exit 143' TERM INT HUP
                                 mkdir "$KD/k"; cp "$COSIGN_KEY_FILE" "$KD/k/cosign.key"; chmod 755 "$KD/k"; chmod 644 "$KD/k/cosign.key"
                                 cosign() {
                                     C=$(docker create --network host -e COSIGN_PASSWORD "$COSIGN_IMAGE" "$@")
