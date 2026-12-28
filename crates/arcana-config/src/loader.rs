@@ -538,6 +538,22 @@ mod tests {
         assert_eq!(annotation("cors-allow-credentials"), vec![" \"false\"".to_string()]);
     }
 
+    /// The server never calls the Kubernetes API, so its pods get no rights and no token there.
+    #[test]
+    fn test_manifests_give_no_access_to_the_kubernetes_api() {
+        let mut accounts = 0;
+        for file in ["rbac.yaml", "jobs/scheduler-deployment.yaml", "jobs/worker-deployment.yaml"] {
+            let file = format!("kubernetes/base/{file}");
+            let kinds = settings_of(&file, "kind: ");
+            assert!(!kinds.iter().any(|kind| kind.contains("Role")), "{file}: {kinds:?}");
+            let own = kinds.iter().filter(|kind| *kind == "ServiceAccount").count();
+            let tokens = settings_of(&file, "automountServiceAccountToken: ");
+            assert_eq!(tokens, vec!["false".to_string(); own], "{file}");
+            accounts += own;
+        }
+        assert_eq!(accounts, 3);
+    }
+
     /// Minimal blocking executor so these tests need no async runtime.
     fn futures_lite_block_on<F: std::future::Future>(future: F) -> F::Output {
         tokio::runtime::Builder::new_current_thread()
