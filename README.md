@@ -5,7 +5,7 @@
 [![Tokio](.github/badges/tokio-1-52-blue-a33b268e.svg)](https://tokio.rs/)
 [![Axum](.github/badges/axum-0-8-blue-06ad5ec0.svg)](https://github.com/tokio-rs/axum)
 [![Tonic](.github/badges/tonic-0-14-blue-f4f15430.svg)](https://github.com/hyperium/tonic)
-[![Wasmtime](.github/badges/wasmtime-51-purple-9da1efef.svg)](https://wasmtime.dev/)
+[![Wasmtime](.github/badges/wasmtime-52-purple-102f521c.svg)](https://wasmtime.dev/)
 [![Tests](.github/badges/tests-694-passing-success-673ad745.svg)](https://github.com/jrjohn/arcana-cloud-rust)
 ![License](.github/badges/license-mit-blue-svg-fd43213b.svg)
 
