@@ -124,7 +124,8 @@ pipeline {
                     T="arcana-rust-test-${BUILD_NUMBER}"
                     # Remove the container AND its /app volume on any exit, even when a step above
                     # fails under set -e (failed coverage runs left 20 GB volumes and filled /data, 2026-11-17).
-                    trap 'docker rm -fv "$T" >/dev/null 2>&1 || true' EXIT
+                    # The MySQL and Redis that the tests start go too: they stayed up until the next build of the branch.
+                    trap 'docker rm -fv "$T" >/dev/null 2>&1 || true; docker compose -f docker-compose.test.yml down -v --remove-orphans -t 1 || true' EXIT
                     # sh skips the EXIT trap when Jenkins stops the step (abort, timeout): make TERM a normal exit
                     trap 'exit 143' TERM INT HUP
                     docker rm -fv "$T" 2>/dev/null || true
