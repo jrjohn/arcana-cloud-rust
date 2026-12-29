@@ -46,6 +46,8 @@ impl UserRepository for DownRepo {
 
 #[tokio::test]
 async fn di_built_service_tier_opens_circuit_on_failing_repository_tier() {
+    // Without it the module refuses to be built. The only test in this process sets it.
+    std::env::set_var("GRPC_SHARED_SECRET", "test-secret-that-is-at-least-32-characters");
     let repo = Arc::new(DownRepo::default());
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
