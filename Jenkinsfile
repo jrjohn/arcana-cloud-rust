@@ -26,7 +26,9 @@ pipeline {
         // lock MUST stay BEFORE timeout: options nest in declaration order, so the timeout
         // starts only after the lock is acquired and lock-wait never counts toward it.
         lock('ci-heavy-build')
-        timeout(time: 180, unit: 'MINUTES')
+        // Only a backstop for what the limit of the stage "Build" does not cover: the wait for an
+        // executor (this build holds the lock meanwhile), the checkout and `post`.
+        timeout(time: 12, unit: 'HOURS')
         buildDiscarder(logRotator(numToKeepStr: '20', artifactNumToKeepStr: '1'))
         // PR builds: a newer push aborts the older build (frees executors + locks; Renovate PRs stacked 5 builds 2026-12-09).
         // main / release branches: abortPrevious=false -> queue, never cut a release/sign/push midway.
@@ -46,6 +48,12 @@ pipeline {
       stage("Rust CI") {
         // Single executor for the whole build, allocated inside the lock (top-level agent none).
         agent any
+        stages {
+        // The time limit is on this inner stage because a stage applies its options before it gets its
+        // agent: next to `agent`, or in the options at the top, it also counts the wait for a free
+        // executor. On 2026-12-28 a build spent two of its three hours waiting like that.
+        stage("Build") {
+        options { timeout(time: 180, unit: 'MINUTES') }
         stages {
         stage("Checkout") {
             steps {
@@ -116,7 +124,8 @@ pipeline {
                     T="arcana-rust-test-${BUILD_NUMBER}"
                     # Remove the container AND its /app volume on any exit, even when a step above
                     # fails under set -e (failed coverage runs left 20 GB volumes and filled /data, 2026-11-17).
-                    trap 'docker rm -fv "$T" >/dev/null 2>&1 || true' EXIT
+                    # The MySQL and Redis that the tests start go too: they stayed up until the next build of the branch.
+                    trap 'docker rm -fv "$T" >/dev/null 2>&1 || true; docker compose -f docker-compose.test.yml down -v --remove-orphans -t 1 || true' EXIT
                     # sh skips the EXIT trap when Jenkins stops the step (abort, timeout): make TERM a normal exit
                     trap 'exit 143' TERM INT HUP
                     docker rm -fv "$T" 2>/dev/null || true
@@ -347,6 +356,8 @@ pipeline {
                       -Dsonar.rust.lcov.reportPaths=coverage/lcov.info"""
                     sh '''
                         set -e
+                        # Not in the log, and to curl through stdin: arguments are visible to other processes.
+                        set +x
                         TOKEN="${SONAR_AUTH_TOKEN:-$SONAR_TOKEN}"
                         RT=.scannerwork/report-task.txt
                         [ -f "$RT" ] || { echo "report-task.txt not found — scanner did not run"; exit 1; }
@@ -354,7 +365,7 @@ pipeline {
                         echo "CE task id: $CE_TASK_ID"
                         ANALYSIS_ID=""
                         for i in $(seq 1 60); do
-                            RESP=$(curl -s -u "$TOKEN:" "$SONAR_HOST_URL/api/ce/task?id=$CE_TASK_ID")
+                            RESP=$(printf 'user = "%s:"\\n' "$TOKEN" | curl -s -K - "$SONAR_HOST_URL/api/ce/task?id=$CE_TASK_ID")
                             ST=$(echo "$RESP" | grep -o '"status":"[A-Z_]*"' | head -1 | cut -d'"' -f4)
                             echo "  CE status: ${ST:-?} (try $i)"
                             if [ "$ST" = "SUCCESS" ]; then
@@ -366,7 +377,7 @@ pipeline {
                             sleep 5
                         done
                         [ -n "$ANALYSIS_ID" ] || { echo "CE task did not finish in time"; exit 1; }
-                        GATE=$(curl -s -u "$TOKEN:" "$SONAR_HOST_URL/api/qualitygates/project_status?analysisId=$ANALYSIS_ID")
+                        GATE=$(printf 'user = "%s:"\\n' "$TOKEN" | curl -s -K - "$SONAR_HOST_URL/api/qualitygates/project_status?analysisId=$ANALYSIS_ID")
                         GST=$(echo "$GATE" | grep -o '"status":"[A-Z]*"' | head -1 | cut -d'"' -f4)
                         echo "Quality gate: ${GST:-UNKNOWN}"
                         if [ "$GST" != "OK" ]; then
@@ -559,6 +570,8 @@ pipeline {
                     sh "bash /data/projects/_scripts/arch-qube-metrics.sh \$(pwd) arcana-cloud-rust || true"
                 }
             }
+        }
+        }
         }
         }
       // post runs on the stage's executor (its sh steps need a node; top-level has none)
