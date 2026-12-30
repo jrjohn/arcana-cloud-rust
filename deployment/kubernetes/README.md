@@ -234,7 +234,7 @@ kubectl get networkpolicy -n arcana
 
 ## Security Features
 
-- **RBAC**: Limited ServiceAccount permissions
+- **RBAC**: The service accounts have no Role, and the pods get no Kubernetes API token
 - **Network Policies**: Strict traffic isolation
 - **Pod Security**: Non-root, read-only filesystem
 - **Secrets**: Sensitive data in Kubernetes Secrets

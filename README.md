@@ -5,7 +5,7 @@
 [![Tokio](.github/badges/tokio-1-52-blue-a33b268e.svg)](https://tokio.rs/)
 [![Axum](.github/badges/axum-0-8-blue-06ad5ec0.svg)](https://github.com/tokio-rs/axum)
 [![Tonic](.github/badges/tonic-0-14-blue-f4f15430.svg)](https://github.com/hyperium/tonic)
-[![Wasmtime](.github/badges/wasmtime-51-purple-9da1efef.svg)](https://wasmtime.dev/)
+[![Wasmtime](.github/badges/wasmtime-52-purple-102f521c.svg)](https://wasmtime.dev/)
 [![Tests](.github/badges/tests-694-passing-success-673ad745.svg)](https://github.com/jrjohn/arcana-cloud-rust)
 ![License](.github/badges/license-mit-blue-svg-fd43213b.svg)
 
@@ -1001,18 +1001,23 @@ SonarQube also imports the Clippy JSON report (`sonar.rust.clippyReport.reportPa
 
 ### Test Summary
 
-| Category | Count | Coverage |
-|----------|-------|----------|
-| Unit Tests | 120+ | Core logic, validation |
-| Integration Tests | 30+ | Service interactions |
-| Benchmark Tests | 6 | Serialization performance |
-| **Total** | **150+** | - |
+Measured 2026-12-27 with the command of the CI lane (`docker-compose.test.yml`):
+
+| Category | Count | Where |
+|----------|-------|-------|
+| Unit tests | 802 | `crates/*/src` |
+| Integration tests | 79 | `crates/*/tests`: the running server, a real MySQL and Redis, WASM plugins |
+| **Total** | **881** | none skipped |
+
+CI runs all of them. The lane fails when a file in `crates/*/tests` did not run or a test was
+ignored (`tools/check-tests-ran.sh`).
 
 ### Running Tests
 
 ```bash
-# Run all tests
-cargo test
+# Run all tests. Needs Docker for MySQL and Redis, or ARCANA_TEST_MYSQL_URL
+# (mysql://root:password@host:port) and ARCANA_TEST_REDIS_URL
+cargo test --workspace
 
 # Run with output
 cargo test -- --nocapture
@@ -1039,7 +1044,7 @@ open tarpaulin-report.html
 | Circuit Breaker / Retry / Timeout (fault injection over real gRPC) | 6 | ✅ |
 | WASM plugin sandbox (hostile modules) and plugins in the running server | 25 | ✅ |
 | Job queue and scheduler on a real Redis | 14 | ✅ |
-| Rate Limiting (REST 429 / gRPC RESOURCE_EXHAUSTED, library) | 13 | ✅ |
+| Rate Limiting (REST 429 / gRPC RESOURCE_EXHAUSTED, library, running server) | 15 | ✅ |
 | Configuration | 2 | ✅ |
 | DTOs & Validation | 32 | ✅ |
 | Entity Operations | 8 | ✅ |

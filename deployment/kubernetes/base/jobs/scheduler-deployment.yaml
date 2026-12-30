@@ -152,6 +152,7 @@ metadata:
   labels:
     app: arcana
     component: job-scheduler
+automountServiceAccountToken: false
 # No Role/RoleBinding: leadership is held on a Redis key, so the scheduler
 # needs no Kubernetes API access. Granting lease permissions it never uses
 # would only widen the blast radius of a compromised pod.

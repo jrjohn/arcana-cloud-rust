@@ -154,6 +154,7 @@ metadata:
   labels:
     app: arcana
     component: job-worker
+automountServiceAccountToken: false
 ---
 # The worker is the only job role that may autoscale: it is stateless and its
 # backlog is directly observable. `arcana_jobs_pending` requires the Prometheus

@@ -9,6 +9,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     pkg-config libssl-dev protobuf-compiler && \
     rm -rf /var/lib/apt/lists/*
 
+# Keeps the build inside the memory limit of the coverage container: two jobs at a time, and no
+# debug info, which made each linker take about 2 GB. Coverage does not use debug info.
+ENV CARGO_BUILD_JOBS=2 \
+    CARGO_INCREMENTAL=0 \
+    CARGO_PROFILE_DEV_DEBUG=0 \
+    CARGO_PROFILE_TEST_DEBUG=0
+
 # Install cargo-llvm-cov and llvm-tools-preview
 RUN cargo install cargo-llvm-cov --locked && \
     rustup component add llvm-tools-preview

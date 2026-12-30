@@ -2,15 +2,16 @@
 //! to a session, checked on the real server with a real `MySQL` database.
 
 mod common;
+#[path = "common/deployment.rs"]
+mod deployment;
 #[path = "common/mysql.rs"]
 mod mysql;
 
-use arcana_proto::auth::{auth_service_client::AuthServiceClient, LoginRequest, LogoutRequest, RefreshTokenRequest};
-use arcana_proto::internal_auth::{AuthenticatedChannel, InternalAuth};
-use common::{free_port, Server, SECRET};
+use arcana_proto::auth::{LoginRequest, LogoutRequest, RefreshTokenRequest};
+use common::{Server, SECRET};
+use deployment::{layered, monolith, Deployment};
 use mysql::TestMySql;
 use serde_json::{json, Value};
-use tonic::transport::{Channel, Endpoint};
 use tonic::Code;
 
 const PASSWORD: &str = "First-Passw0rd!"; // safe-qube:allow(SQ002) test-only fixture, never used at runtime until=2027-06-01
@@ -69,80 +70,6 @@ async fn assert_refused(server: &Server, session: &Session, why: &str) {
 async fn logout(server: &Server, session: &Session) {
     let (status, answer) = server.json("POST", "/api/v1/auth/logout", Some(&session.access), "").await;
     assert_eq!(status, 200, "{answer}");
-}
-
-// ----------------------------------------------------------------------------
-// Deployments
-// ----------------------------------------------------------------------------
-
-/// A running deployment: `rest` answers REST, `grpc` is its `AuthService`.
-struct Deployment {
-    rest: Server,
-    grpc: AuthServiceClient<AuthenticatedChannel>,
-    /// The service and repository tiers of a layered deployment.
-    tiers: Vec<Server>,
-}
-
-async fn monolith(database: &TestMySql) -> Deployment {
-    let port = free_port().to_string();
-    let rest = Server::start(&[
-        ("ARCANA_DATABASE__URL", database.url.as_str()),
-        ("ARCANA_REDIS__ENABLED", "false"),
-        ("ARCANA_SERVER__GRPC_PORT", port.as_str()),
-    ])
-    .await;
-    Deployment { rest, grpc: auth_client(&port).await, tiers: Vec::new() }
-}
-
-/// Controller, service and repository tier, each its own process.
-async fn layered(database: &TestMySql) -> Deployment {
-    let (repository_port, service_port) = (free_port().to_string(), free_port().to_string());
-    let repository_url = format!("http://127.0.0.1:{repository_port}");
-    let service_url = format!("http://127.0.0.1:{service_port}");
-    let mode = ("ARCANA_DEPLOYMENT__MODE", "layeredgrpc");
-    let no_redis = ("ARCANA_REDIS__ENABLED", "false");
-
-    let repository = Server::spawn(&[
-        mode,
-        no_redis,
-        ("ARCANA_DEPLOYMENT__LAYER", "repository"),
-        ("ARCANA_DATABASE__URL", database.url.as_str()),
-        ("ARCANA_SERVER__GRPC_PORT", repository_port.as_str()),
-    ]);
-    channel(&repository_port).await;
-    let service = Server::spawn(&[
-        mode,
-        no_redis,
-        ("ARCANA_DEPLOYMENT__LAYER", "service"),
-        ("ARCANA_DEPLOYMENT__REPOSITORY_URL", repository_url.as_str()),
-        ("ARCANA_SERVER__GRPC_PORT", service_port.as_str()),
-    ]);
-    let grpc = auth_client(&service_port).await;
-    let rest = Server::start(&[
-        mode,
-        no_redis,
-        ("ARCANA_DEPLOYMENT__LAYER", "controller"),
-        ("ARCANA_DEPLOYMENT__SERVICE_URL", service_url.as_str()),
-    ])
-    .await;
-    Deployment { rest, grpc, tiers: vec![service, repository] }
-}
-
-/// Connects to a gRPC port, waiting for the process behind it to come up.
-async fn channel(port: &str) -> Channel {
-    let endpoint = Endpoint::from_shared(format!("http://127.0.0.1:{port}")).unwrap();
-    for _ in 0..600 {
-        if let Ok(channel) = endpoint.connect().await {
-            return channel;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    panic!("nothing is listening on port {port}");
-}
-
-async fn auth_client(port: &str) -> AuthServiceClient<AuthenticatedChannel> {
-    let secret = InternalAuth::new(SECRET).unwrap();
-    AuthServiceClient::with_interceptor(channel(port).await, secret.client_interceptor())
 }
 
 async fn grpc_refresh(deployment: &Deployment, session: &Session) -> Result<Session, Code> {
