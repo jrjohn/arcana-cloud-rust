@@ -25,7 +25,8 @@ pipeline {
         // were serialized for the same reason (ci-android-build / ci-springboot-build).
         // lock MUST stay BEFORE timeout: options nest in declaration order, so the timeout
         // starts only after the lock is acquired and lock-wait never counts toward it.
-        lock('ci-heavy-build')
+        // main goes before every PR of all repos that share this lock; equal priority: first come, first served
+        lock(resource: 'ci-heavy-build', priority: env.BRANCH_NAME == 'main' ? 2 : 0)
         // Only a backstop for what the limit of the stage "Build" does not cover: the wait for an
         // executor (this build holds the lock meanwhile), the checkout and `post`.
         timeout(time: 12, unit: 'HOURS')
