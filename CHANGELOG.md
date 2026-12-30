@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.7.2](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.7.1...v1.7.2) (2026-12-30)
+
+
+### Bug Fixes
+
+* do not allow credentials with a wildcard CORS origin at the ingress ([#377](https://github.com/jrjohn/arcana-cloud-rust/issues/377)) ([67a025c](https://github.com/jrjohn/arcana-cloud-rust/commit/67a025cd9e2decb3489ae01b885883dc83ef8449))
+* **k8s:** no Kubernetes API access for the pods, CI time limit without the wait ([#382](https://github.com/jrjohn/arcana-cloud-rust/issues/382)) ([9472ce5](https://github.com/jrjohn/arcana-cloud-rust/commit/9472ce5302467be4a4f26fd736641bb511a2c947))
+* logging out ends the session ([#373](https://github.com/jrjohn/arcana-cloud-rust/issues/373)) ([afee70d](https://github.com/jrjohn/arcana-cloud-rust/commit/afee70d1bf4bd6462c1c6be91c7b4777ea4b9e99))
+
 ## [1.7.1](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.7.0...v1.7.1) (2026-12-26)
 
 
