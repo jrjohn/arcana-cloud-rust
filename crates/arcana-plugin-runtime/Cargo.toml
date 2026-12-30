@@ -2,6 +2,7 @@
 name = "arcana-plugin-runtime"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 description = "Plugin runtime for Arcana Cloud Rust - Wasmtime-based plugin execution"
