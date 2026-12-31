@@ -600,7 +600,8 @@ The worker and the scheduler are the same binary as the API pods, selected by
 
 ### Prerequisites
 
-- **Rust** 1.75+ with cargo
+- **Rust** 1.98+ with cargo (what the dependencies in `Cargo.lock` need)
+- **protoc**, the protobuf compiler (`apt-get install protobuf-compiler` or `brew install protobuf`)
 - **MySQL** 8.0+ (PostgreSQL: **Experimental**, not implemented)
 - **Docker** & Docker Compose (optional)
 - **kubectl** + Kubernetes cluster (for K8s deployment)
@@ -611,18 +612,18 @@ The worker and the scheduler are the same binary as the API pods, selected by
 git clone https://github.com/jrjohn/arcana-cloud-rust.git
 cd arcana-cloud-rust
 
-# Copy and configure environment
-cp config/default.toml config/local.toml
-# Edit config/local.toml with your database credentials
+# Secrets, no defaults: at least 32 characters each. Keep them for the next start.
+export JWT_SECRET=$(openssl rand -hex 32) GRPC_SHARED_SECRET=$(openssl rand -hex 32)
+export ARCANA_SECURITY__JWT_SECRET=$JWT_SECRET    # the name that the server itself reads
 ```
 
 ### 2. Start Dependencies
 
 ```bash
-# Using Docker Compose
-docker-compose -f deployment/monolithic/docker-compose.yml up -d mysql redis
+# Using Docker Compose; the server finds these with its default settings
+docker compose -f deployment/monolithic/docker-compose.yml up -d --wait mysql redis
 
-# Or use existing MySQL/PostgreSQL
+# Or use an existing MySQL
 export ARCANA_DATABASE__URL="mysql://user:pass@localhost:3306/arcana"
 ```
 
@@ -644,7 +645,6 @@ cargo watch -x 'run --package arcana-server'
 | REST API | http://localhost:8080 | Main HTTP endpoints |
 | Health Check | http://localhost:8080/health | Service health |
 | gRPC | localhost:9090 | gRPC services |
-| Metrics | http://localhost:8080/metrics | Prometheus metrics |
 
 ```bash
 # Test health
@@ -654,7 +654,7 @@ curl http://localhost:8080/health
 # Register user
 curl -X POST http://localhost:8080/api/v1/auth/register \
   -H "Content-Type: application/json" \
-  -d '{"email":"user@example.com","password":"secure123","name":"Test User"}'
+  -d '{"username":"testuser","email":"user@example.com","password":"Secure123!","first_name":"Test","last_name":"User"}'
 ```
 
 ---
@@ -1238,7 +1238,7 @@ open tarpaulin-report.html
 
 | Component | Technology | Version |
 |-----------|------------|---------|
-| **Language** | Rust | 1.75+ |
+| **Language** | Rust | 1.98+ |
 | **Async Runtime** | Tokio | 1.52 |
 | **REST Framework** | Axum | 0.8 |
 | **gRPC Framework** | Tonic | 0.14 |

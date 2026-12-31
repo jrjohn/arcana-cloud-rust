@@ -2,6 +2,7 @@
 name = "arcana-resilience"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 description = "Resilience patterns for Arcana Cloud Rust - circuit breaker, retry, rate limiting"

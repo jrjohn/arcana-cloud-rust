@@ -2,6 +2,7 @@
 name = "arcana-proto"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 description = "Protobuf definitions and gRPC transport helpers (TLS) for Arcana Cloud Rust"
