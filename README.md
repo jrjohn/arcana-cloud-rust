@@ -1,7 +1,7 @@
 # Arcana Cloud Rust
 
 [![Architecture Rating](.github/badges/architecture-rating-8-95-10-brightgreen-8d8006ea.svg)](https://github.com/jrjohn/arcana-cloud-rust#architecture-evaluation)
-[![Rust](.github/badges/rust-1-75-orange-893ab2cb.svg)](https://www.rust-lang.org/)
+[![Rust](.github/badges/rust-1-98-orange-a2054316.svg)](https://www.rust-lang.org/)
 [![Tokio](.github/badges/tokio-1-52-blue-a33b268e.svg)](https://tokio.rs/)
 [![Axum](.github/badges/axum-0-8-blue-06ad5ec0.svg)](https://github.com/tokio-rs/axum)
 [![Tonic](.github/badges/tonic-0-14-blue-f4f15430.svg)](https://github.com/hyperium/tonic)
