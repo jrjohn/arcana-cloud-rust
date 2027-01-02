@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.7.3](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.7.2...v1.7.3) (2027-01-02)
+
+
+### Bug Fixes
+
+* **deps:** update rust crate anyhow to v1.0.106 ([#386](https://github.com/jrjohn/arcana-cloud-rust/issues/386)) ([96203f0](https://github.com/jrjohn/arcana-cloud-rust/commit/96203f01b0ee850d2f0cab9477e5391703275e1a))
+* **deps:** update rust crate async-trait to v0.1.96 ([#376](https://github.com/jrjohn/arcana-cloud-rust/issues/376)) ([8ff4dc5](https://github.com/jrjohn/arcana-cloud-rust/commit/8ff4dc5e536f005f2cb87d63561308bbb7092803))
+* make the README quick start work, main first in the build queue ([#383](https://github.com/jrjohn/arcana-cloud-rust/issues/383)) ([c41d40f](https://github.com/jrjohn/arcana-cloud-rust/commit/c41d40f51d3de503d5b69ac2461a03c8d29da5f3))
+
 ## [1.7.2](https://github.com/jrjohn/arcana-cloud-rust/compare/v1.7.1...v1.7.2) (2026-12-30)
 
 
